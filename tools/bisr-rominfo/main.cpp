@@ -39,6 +39,10 @@ int main(int argc, char** argv) {
     std::printf("CRC32:          %08X\n", rep.crc32);
     std::printf("SHA-1:          %s\n", rep.sha1.c_str());
     std::printf("SHA-256:        %s\n", rep.sha256.c_str());
+    if (rep.header) {
+        std::printf("Secure area:    %s\n", bisr::rom::to_string(rep.secure_area));
+        std::printf("Padding:        %s\n", bisr::rom::to_string(rep.padding));
+    }
     std::printf("\nResult:         %s\n", bisr::rom::to_string(rep.id.status));
     std::printf("                %s\n", rep.id.reason.c_str());
     return rep.id.status == bisr::rom::RomStatus::Supported ? 0 : 1;

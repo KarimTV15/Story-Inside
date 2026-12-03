@@ -119,6 +119,7 @@ struct App {
 
     bool hashing = false, building = false, game_running = false;
     bool game_running_since_reset = false;   // append to game.log after a soft reset
+    bool bios_requested = false;   // BISR: setup_game.py asked for an ARM7 BIOS (exit 4)
     HANDLE job{};
     std::ofstream build_log;
     int current_stage = -1;
@@ -210,17 +211,24 @@ void create_log_window() {
 
 // ---------------------------------------------------------------- display
 
+// BISR: the reference dump, or an alternate dump of the same release whose code modules
+// setup_game.py compares with the supported version during the build.
+bool rom_buildable() {
+    return g.rom && g.rom->id.profile &&
+           (g.rom->id.status == rom::RomStatus::Supported || g.rom->id.status == rom::RomStatus::AlternateDump);
+}
+
 void refresh_build_state(bool verify_hash) {
     g.build_state = {};
     g.work.clear();
-    if (g.rom && g.rom->id.status == rom::RomStatus::Supported && g.rom->id.profile) {
+    if (rom_buildable()) {
         g.work = g.paths.work_for(g.rom->id.profile->id, g.rom->sha1);
         g.build_state = check_build(g.work, g.rom->sha1, verify_hash);
     }
 }
 
 void update_buttons() {
-    const bool supported = g.rom && g.rom->id.status == rom::RomStatus::Supported;
+    const bool supported = rom_buildable();
     const bool playable =
         g.build_state.status == BuildStatus::Ready || g.build_state.status == BuildStatus::Outdated;
     EnableWindow(g.select, !g.building && !g.hashing);
@@ -262,9 +270,16 @@ void show_rom() {
         s += "File size:     " + size_text(r.file_size) + "\r\n";
         s += "SHA-1:         " + r.sha1 + "\r\n";
         s += "SHA-256:\r\n  " + r.sha256 + "\r\n";
+        if (r.header) {
+            s += std::string("Secure area:   ") + rom::to_string(r.secure_area) + "\r\n";
+            s += std::string("Padding:       ") + rom::to_string(r.padding) + "\r\n";
+        }
         s += std::string("Compatibility: ") + rom::to_string(r.id.status) + "\r\n";
         s += "               " + r.id.reason + "\r\n";
-        if (r.id.status == rom::RomStatus::Supported) {
+        if (r.needs_arm7_bios()) {
+            s += "               The secure area is encrypted: BUILD GAME asks for your own ARM7 BIOS dump.\r\n";
+        }
+        if (rom_buildable()) {
             s += std::string("Build:         ") + to_string(g.build_state.status) + " - " + g.build_state.detail;
         }
     }
@@ -338,6 +353,7 @@ void select_rom(const fs::path& p) {
 
 void on_rom_identified(rom::RomReport* rep) {
     g.rom.reset(rep);
+    g.bios_requested = false;
     g.hashing = false;
     SendMessageW(g.progress, PBM_SETPOS, 0, 0);
     write_text(g.paths.data / "last_rom.txt", path_utf8(g.rom_path));
@@ -350,6 +366,11 @@ void on_rom_identified(rom::RomReport* rep) {
                    : g.build_state.status == BuildStatus::Outdated
                        ? "Playable. Rebuilding with this BISR version is recommended."
                        : "Supported ROM. Click BUILD GAME (takes a few minutes, once).");
+        break;
+    case rom::RomStatus::AlternateDump:
+        set_status(g.build_state.status == BuildStatus::Ready
+                       ? "Ready. This dump's game code was verified during the build. Click PLAY."
+                       : "Alternate dump of the supported version. BUILD GAME checks its game code first.");
         break;
     case rom::RomStatus::IdentifiedUnsupported:
         set_status("This ROM is recognised but cannot be built yet. See Compatibility.");
@@ -432,7 +453,37 @@ std::string last_error_text() {
 // ---------------------------------------------------------------- build
 
 void start_build() {
-    if (!g.rom || g.rom->id.status != rom::RomStatus::Supported || g.building) return;
+    if (!rom_buildable() || g.building) return;
+    fs::path bios;
+    if (g.rom->needs_arm7_bios() || g.bios_requested) {
+        bios = utf8_path(read_text(g.paths.data / "arm7_bios.txt"));
+        std::error_code bec;
+        if (bios.empty() || fs::file_size(bios, bec) != 16384 || bec) {
+            MessageBoxW(g.wnd,
+                        L"This dump stores the ARM9 secure area encrypted, as on the cartridge. To read the game "
+                        L"code, BISR needs the Nintendo DS ARM7 BIOS (biosnds7.rom, 16 KiB) dumped from your own "
+                        L"console.\n\nBISR only reads the file; it never copies, ships or uploads it. Select it in "
+                        L"the next window.",
+                        L"BISR - ARM7 BIOS needed", MB_ICONINFORMATION);
+            wchar_t file[MAX_PATH * 4] = L"";
+            OPENFILENAMEW of{};
+            of.lStructSize = sizeof of;
+            of.hwndOwner = g.wnd;
+            of.lpstrFilter = L"ARM7 BIOS (*.rom;*.bin)\0*.rom;*.bin\0All files (*.*)\0*.*\0";
+            of.lpstrFile = file;
+            of.nMaxFile = static_cast<DWORD>(std::size(file));
+            of.lpstrTitle = L"Select your own Nintendo DS ARM7 BIOS (16 KiB)";
+            of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+            if (!GetOpenFileNameW(&of)) return;
+            bios = fs::path(file);
+            if (fs::file_size(bios, bec) != 16384 || bec) {
+                MessageBoxW(g.wnd, L"That file is not 16384 bytes, so it is not an ARM7 BIOS dump.", L"BISR",
+                            MB_ICONERROR);
+                return;
+            }
+            write_text(g.paths.data / "arm7_bios.txt", path_utf8(bios));
+        }
+    }
     const auto tools = check_toolchain(g.paths.install, false);
     if (!all_ok(tools)) {
         std::string s = "BISR's build tools are incomplete:\n\n";
@@ -468,6 +519,10 @@ void start_build() {
     std::vector<std::string> args{"-I", path_utf8(g.paths.install / "recomp" / "setup_game.py"),
                                   "--rom", path_utf8(g.rom_path), "--root", path_utf8(g.paths.install),
                                   "--work", path_utf8(g.work), "--tag", std::string(kVersion)};
+    if (!bios.empty()) {
+        args.push_back("--arm7-bios");
+        args.push_back(path_utf8(bios));
+    }
     std::wstring env = std::wstring(L"PYTHONUNBUFFERED=1") + L'\0' + L"PYTHONIOENCODING=utf-8" + L'\0';
     HANDLE proc = start_process(py, args, g.work, p.write, g.job, env);
     CloseHandle(p.write);
@@ -555,6 +610,12 @@ void on_build_done(DWORD code) {
         log_line("Build finished: " + path_utf8(g.build_state.exe));
     } else {
         if (g.current_stage >= 0) g.stage_state[static_cast<std::size_t>(g.current_stage)] = 3;
+        if (code == 4) {
+            // BISR: setup_game.py rejected the ARM7 BIOS; ask again next time
+            std::error_code rec;
+            fs::remove(g.paths.data / "arm7_bios.txt", rec);
+            g.bios_requested = true;
+        }
         std::string msg = code == 0xC000013A || code == 1223 ? std::string("Build cancelled.")
                           : g.last_error.empty() ? "Build failed (exit code " + std::to_string(code) + ")."
                                                  : "Build failed: " + g.last_error;

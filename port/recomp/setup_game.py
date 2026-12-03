@@ -25,7 +25,9 @@ incomplete or damaged builds.
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
-SUPPORTED_SHA1 = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E"   # Europe, CLJP, Revision 0
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # BISR: "python -I" leaves out the script folder
+import rom_check                                             # noqa: E402
+from rom_check import SUPPORTED_SHA1                         # noqa: E402  (Europe, CLJP, Revision 0)
 
 
 def progress(value, text):
@@ -42,8 +44,9 @@ def fail(msg, code=1):
     sys.exit(code)
 
 
-def run(cmd, cwd, env=None, on_line=None):
-    """Runs a command without a window; returns its output. Fails with the output on error."""
+def run(cmd, cwd, env=None, on_line=None, known_errors=()):
+    """Runs a command without a window; returns its output. Fails with the output on error.
+    known_errors: (text in the output, message, exit code) for failures with a clear cause."""
     flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW
     p = subprocess.Popen([str(c) for c in cmd], cwd=cwd, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace", creationflags=flags)
@@ -55,6 +58,9 @@ def run(cmd, cwd, env=None, on_line=None):
     p.wait()
     if p.returncode != 0:
         tail = "".join(out[-30:])
+        for text, message, code in known_errors:
+            if text in tail:
+                fail(f"{message}\n{tail}", code)
         fail(f"{Path(str(cmd[0])).name} failed (exit {p.returncode}):\n{tail}")
     return "".join(out)
 
@@ -65,6 +71,39 @@ def sha1_of(path, algo="sha1"):
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest().upper()
+
+
+def verify_modules(dsd, work, extract, rom_sha1, env):
+    """BISR: compares every code module of an alternate dump with the supported version.
+
+    dsd init analyses the extracted ROM and writes, per module, the 64-bit fxhash of its code,
+    the same value config/eur/arm9/config.yaml holds for the supported dump. Only when all of
+    them are equal is the dump the same game code, and the build goes on."""
+    marker = extract / ".bisr-code-verified"
+    if marker.exists() and marker.read_text().strip() == rom_sha1:
+        print("ROM: code modules already verified for this dump", flush=True)
+        return "modules"
+    progress(0.05, "Comparing the game code with the supported version")
+    out = work / "verify"
+    shutil.rmtree(out, ignore_errors=True)
+    run([dsd, "init", "--rom-config", extract / "config.yaml", "--output-path", out,
+         "--build-path", out / "build"], work, env)
+    generated = out / "arm9" / "config.yaml"
+    if not generated.exists():
+        fail(f"dsd init did not write {generated}", rom_check.EXIT_CODE_MISMATCH)
+    expected = rom_check.module_hashes((work / "config" / "eur" / "arm9" / "config.yaml").read_text())
+    actual = rom_check.module_hashes(generated.read_text())
+    problems = rom_check.compare_modules(expected, actual)
+    if problems:
+        shown = "\n".join("  " + p for p in problems[:20])
+        more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
+        fail(f"This ROM is Europe/CLJP/revision 0 by its header, but its game code is not the same as the "
+             f"supported version: {len(problems)} of {len(expected)} code modules differ "
+             f"(patched, hacked or damaged dump):\n{shown}{more}", rom_check.EXIT_CODE_MISMATCH)
+    print(f"ROM: all {len(expected)} code modules match the supported version", flush=True)
+    shutil.rmtree(out, ignore_errors=True)
+    marker.write_text(rom_sha1 + "\n")
+    return "modules"
 
 
 def find_sdl(root):
@@ -82,6 +121,8 @@ def main():
     ap.add_argument("--work", default=None, help="output folder (default: the project folder)")
     ap.add_argument("--tag", default="", help="BISR version, recorded in bisr_build.json")
     ap.add_argument("--skip-check", action="store_true", help="do not check the ROM version")
+    ap.add_argument("--arm7-bios", default=None,
+                    help="your own ARM7 BIOS dump (16 KiB); only needed for a ROM whose secure area is encrypted")
     a = ap.parse_args()
 
     root = Path(a.root).resolve()
@@ -108,9 +149,27 @@ def main():
     stage("verify")
     progress(0.00, "Checking your game")
     rom_sha1 = sha1_of(rom)
-    if not a.skip_check and rom_sha1 != SUPPORTED_SHA1:
-        fail("This ROM is not the supported version (Europe, CLJP, Revision 0).", 3)
-
+    rominfo = None
+    bios = None
+    if not a.skip_check:
+        # BISR: a different SHA-1 is not rejected outright: dumps of the same cartridge differ in
+        # secure-area encryption and padding. The game code is compared module by module after
+        # extraction instead (rom_check.py); anything else is rejected with the exact reason.
+        try:
+            rominfo = rom_check.inspect_rom(rom, rom_sha1)
+            print(f"ROM: {rom_check.describe(rominfo)}, SHA-1 {rom_sha1}", flush=True)
+            if rominfo["secure_area"] == "encrypted":
+                if not a.arm7_bios:
+                    raise rom_check.RomCheckError(
+                        "This ROM's ARM9 secure area is encrypted (as stored on the cartridge). dsd needs the "
+                        "Nintendo DS ARM7 BIOS to decrypt it. Select your own ARM7 BIOS dump (biosnds7.rom, "
+                        "16 KiB); BISR only reads it and never copies it.", rom_check.EXIT_NEEDS_BIOS)
+                bios = rom_check.check_arm7_bios(a.arm7_bios)
+        except rom_check.RomCheckError as e:
+            fail(str(e), e.code)
+        if not rominfo["reference"]:
+            print("ROM: not the reference dump (SHA-1 differs); the game code is checked module by module "
+                  "after extraction", flush=True)
     work.mkdir(parents=True, exist_ok=True)
     info_path = work / "bisr_build.json"
     if info_path.exists():
@@ -127,8 +186,22 @@ def main():
     if not (done.exists() and done.read_text().strip() == rom_sha1):
         progress(0.02, "Extracting game data")
         shutil.rmtree(extract, ignore_errors=True)    # BISR: never reuse a half-finished extract
-        run([dsd, "rom", "extract", "--rom", rom, "--output-path", extract], work, env)
+        cmd = [dsd, "rom", "extract", "--rom", rom, "--output-path", extract]
+        known = (("provide ARM7 BIOS", "dsd reports that this ROM's secure area is encrypted. Select your own "
+                  "Nintendo DS ARM7 BIOS dump (biosnds7.rom, 16 KiB); BISR only reads it.", rom_check.EXIT_NEEDS_BIOS),)
+        if bios:
+            cmd += ["--arm7-bios", bios]
+            known += (("decrypt", "The ARM7 BIOS could not decrypt this ROM's secure area. The file is probably not "
+                      "a correct Nintendo DS ARM7 BIOS dump (biosnds7.rom); select a different one.",
+                      rom_check.EXIT_NEEDS_BIOS),)
+        run(cmd, work, env, known_errors=known)
         done.write_text(rom_sha1 + "\n")
+
+    verification = "sha1" if (rominfo is None or rominfo["reference"]) else None
+    if a.skip_check:
+        verification = "skipped"
+    if verification is None:
+        verification = verify_modules(dsd, work, extract, rom_sha1, env)
 
     stage("disasm")
     progress(0.08, "Reading the game code")
@@ -183,7 +256,7 @@ def main():
     info_path.write_text(json.dumps({
         "format": 1, "bisr": a.tag, "profile": "eur", "rom_sha1": rom_sha1,
         "exe": "build/pc/bis_pc.exe", "exe_sha256": sha1_of(exe, "sha256").lower(),
-        "extract": "extract/eur", "seconds": round(time.time() - t0),
+        "extract": "extract/eur", "verification": verification, "seconds": round(time.time() - t0),
     }, indent=2) + "\n")
     progress(1.00, f"Done in {time.time() - t0:.0f} s")
     return 0

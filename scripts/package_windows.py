@@ -74,7 +74,8 @@ def main():
     for f in tracked("port/recomp"):
         rel = f.relative_to(PORT).as_posix()
         if rel.startswith(("recomp/runtime/", "recomp/include/")) or rel in (
-                "recomp/recomp.py", "recomp/gen_ninja.py", "recomp/setup_game.py", "recomp/hle.txt"):
+                "recomp/recomp.py", "recomp/gen_ninja.py", "recomp/setup_game.py", "recomp/rom_check.py",
+                "recomp/hle.txt"):
             files[rel] = f
     for f in tracked("port/licenses"):
         files["licenses/" + f.name] = f

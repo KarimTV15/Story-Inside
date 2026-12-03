@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added (develop) - alternate European dumps
+- A CLJP revision 0, full-size ROM with a different SHA-1 is now shown as
+  ALTERNATE DUMP - CODE CHECKED DURING BUILD instead of being rejected. It is not
+  treated as supported: `setup_game.py` extracts it, runs `dsd init` and compares
+  every code module hash (main, ITCM, DTCM, 141 overlays) with
+  `port/config/eur`; the build continues only if all 144 match (else exit 5 with
+  the list of differing modules). `bisr_build.json` records `verification`.
+- Secure area (encrypted/decrypted) and padding detection in the launcher and
+  `bisr-rominfo`. An encrypted secure area needs the player's own ARM7 BIOS:
+  BISR.exe asks for it, `setup_game.py --arm7-bios` passes it to
+  `dsd rom extract --arm7-bios` (exit 4 if missing or unusable). Never bundled.
+- `port/recomp/rom_check.py` (BISR) with unit tests (`port_rom_check`), smoke
+  test step 6 (encrypted synthetic dump asks for the BIOS).
+
 ### Added (develop) - Windows app
 - `BISR.exe` (Win32, no runtime dependencies): select ROM (file dialog or drag
   and drop), identification (title, game code, region, revision, size, SHA-1,

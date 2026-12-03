@@ -19,6 +19,30 @@ The USA version (`CLJE`), the Japanese version, other revisions and trimmed
 dumps do not work. The recompiler's configuration (`port/config/eur`) describes
 exactly this binary.
 
+### Other dumps of the same cartridge (different SHA-1)
+
+Dumps of the same European cartridge can have a different SHA-1 without different
+game code: the ARM9 *secure area* can be stored encrypted (as on the cartridge) or
+decrypted, and the unused space at the end can be filled with `0xFF` or `0x00`.
+BISR shows such a file as **ALTERNATE DUMP - CODE CHECKED DURING BUILD** (with
+"Secure area" and "Padding" lines) when game code, revision and size match.
+
+It is not treated as supported by its header. BUILD GAME:
+
+1. extracts it with dsd. If the secure area is **encrypted**, dsd needs the
+   Nintendo DS **ARM7 BIOS** to decrypt it: BISR asks for your own dump
+   (`biosnds7.rom`, 16384 bytes). It only reads the file; it is never bundled,
+   copied or uploaded. The path is remembered in `arm7_bios.txt` in the data folder.
+2. runs `dsd init` on the extracted game and compares the hash of **every code
+   module** (main ARM9 program, ITCM, DTCM and all 141 overlays) with the hashes in
+   `port/config/eur/arm9/config.yaml`, which were made from the supported dump.
+3. continues only if all 144 match. Otherwise it stops (exit code 5) and lists the
+   modules that differ: the dump is patched, translated, hacked or damaged.
+
+`bisr_build.json` records how the ROM was verified (`"verification": "sha1"` or
+`"modules"`). Exit codes of `setup_game.py`: 3 = not the supported release,
+4 = ARM7 BIOS needed or not usable, 5 = game code differs.
+
 ## 2. Easiest: BISR.exe (preview)
 
 1. Get `BISR-Windows-x64.zip` (GitHub Actions run of this repository, job
@@ -26,7 +50,8 @@ exactly this binary.
    `.sha256`). Extract it to a folder you can write to.
 2. Double-click `BISR.exe`, click **SELECT ROM** (or drop the `.nds` file on the
    window). BISR shows game, region, revision, game code, size, SHA-1, SHA-256 and
-   one of SUPPORTED / IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM.
+   one of SUPPORTED / ALTERNATE DUMP - CODE CHECKED DURING BUILD /
+   IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM (see above).
 3. **BUILD GAME** runs the stages below with the bundled tools; the log is in
    `%LOCALAPPDATA%\BISR\logs\build-*.log`.
 4. **PLAY**. Saves: `%LOCALAPPDATA%\BISR\saves\eur\bis.sav`, with up to 10

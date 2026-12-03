@@ -7,6 +7,7 @@
    recomp/setup_game.py does, against ROM-free stubs instead of recompiled game code,
    and the result starts (without arguments it prints its usage, exit code 2)
 5. setup_game.py rejects a synthetic non-game ROM (exit code 3) after "stage verify"
+6. setup_game.py asks for an ARM7 BIOS for a synthetic CLJP dump with an encrypted secure area (exit 4)
 
 Usage: python scripts/smoke_test_package.py <BISR-Windows-x64.zip> <scratch folder>
 """
@@ -84,8 +85,27 @@ def main():
     rom.write_bytes(bytes(h) + bytes(1 << 20))
     code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
                       "--work", scratch / "work", "--tag", "smoke"], expect=3)
-    if "stage verify" not in text or "not the supported version" not in text:
-        sys.exit("FAILED: expected the verify stage and the version message")
+    if "stage verify" not in text or "not Mario & Luigi" not in text:
+        sys.exit("FAILED: expected the verify stage and the wrong-game message")
+
+    print("== 6. an alternate dump with an encrypted secure area asks for the ARM7 BIOS")
+    h = bytearray(0x200)
+    h[0:12] = b"MARIO&LUIGI3"
+    h[0x0C:0x10] = b"CLJP"
+    struct.pack_into("<I", h, 0x20, 0x4000)
+    struct.pack_into("<I", h, 0x80, 0x8000)
+    h[0x15E:0x160] = struct.pack("<H", crc16(h[:0x15E]))
+    rom = scratch / "synthetic-cljp.nds"
+    with open(rom, "wb") as f:
+        f.write(h)
+        f.seek(0x4000)
+        f.write(bytes((i * 37 + 11) % 255 + 1 for i in range(0x800)))   # looks encrypted
+        f.truncate(134217728)                                           # full size, sparse
+    code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
+                      "--work", scratch / "work2", "--tag", "smoke"], expect=4)
+    if "secure area is encrypted" not in text or "ARM7 BIOS" not in text:
+        sys.exit("FAILED: expected the ARM7 BIOS message")
+    rom.unlink()
     print("OK: package smoke test passed")
 
 

@@ -41,6 +41,8 @@ commit as the work it describes, so it cannot name its own hash.
 | Game boot tested | **No** - not by BISR |
 | Gameplay tested | **No** |
 | EU compatibility tested | **No** (profile from upstream, upstream reports boot to field) |
+| Alternate EU dumps (different SHA-1, same CLJP rev 0 header and size) | Implemented: shown as ALTERNATE DUMP; build compares all 144 code-module hashes via `dsd init` against `port/config/eur` (exit 5 on mismatch); encrypted secure area needs the player's ARM7 BIOS (exit 4). Logic unit-tested with synthetic data and a stand-in for dsd; **not yet run with a real dump**: that `dsd init` 0.12.1 reproduces the config's hashes for the reference dump is an assumption until the owner's build shows it |
+| Owner's ROM (SHA-1 `043B00A6...`, CLJP rev 0, 134217728 bytes) | Cause of the mismatch not yet known (no ROM here). Run `bisr-rominfo` or BISR.exe: the "Secure area" and "Padding" lines show which kind of dump it is; then BUILD GAME runs the module check |
 | USA compatibility tested | **No**: recognised only, no recompiler profile |
 | Artifact | `BISR-Windows-x64.zip` (99.7 MiB, 5794 files) in artifact `BISR-Windows-x64` of each *Windows package* CI run; first: run 47189483398, https://github.com/KarimTV15/Story-Inside/actions/runs/47189483398 (that run failed overall only on the macOS job) |
 
@@ -73,6 +75,10 @@ game. The next step needs the ROM owner: build on Windows per
 Europe `CLJP` revision 0, 134217728 bytes, SHA-1
 `5F35BFBF79A0947740795DD770D99E8EEA3AC85E`. Identify locally with
 `bisr-rominfo <rom>` or `Get-FileHash -Algorithm SHA1 <rom>`.
+
+Other dumps of the same release (same header and size, different SHA-1) are
+accepted only after every code module matched during the build; see
+`docs/ROM_AND_WINDOWS_BUILD.md`, "Other dumps of the same cartridge".
 
 ## Outstanding
 
