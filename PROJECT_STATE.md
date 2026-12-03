@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## Windows app status (BISR.exe)
