@@ -1,0 +1,44 @@
+name: build
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Prohibited-data check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/check-no-rom-data.sh
+
+  build:
+    name: ${{ matrix.os }}
+    needs: guard
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # No ROM is available (or ever downloaded) in CI.
+    # Only unit tests with synthetic fixtures run here.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Unit tests
+        run: ctest --test-dir build -C Release --output-on-failure
