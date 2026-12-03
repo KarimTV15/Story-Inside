@@ -136,6 +136,21 @@ class RomCheckTests(unittest.TestCase):
             rom_check.check_arm7_bios(self.dir / "missing.rom")
 
 
+class BuildInfoTests(unittest.TestCase):
+    """bisr_build.json must name the ROM, or the launcher rejects the build (0.2.1 bug)."""
+
+    def test_build_info_fields(self):
+        import setup_game
+        info = setup_game.build_info("0.2.2", "AB" * 20, "cd" * 32, "modules", 42)
+        for key in ("format", "bisr", "profile", "rom_sha1", "exe", "exe_sha256", "extract",
+                    "verification", "seconds"):
+            self.assertIn(key, info)
+        self.assertEqual(info["rom_sha1"], "AB" * 20)
+        self.assertEqual(info["profile"], "eur")
+        self.assertEqual(info["format"], 2)
+        self.assertEqual(info["exe"], "build/pc/bis_pc.exe")
+
+
 @unittest.skipIf(os.name == "nt", "uses a shell script as a stand-in for dsd")
 class VerifyModulesTests(unittest.TestCase):
     """setup_game.verify_modules with a fake dsd that writes a chosen config."""

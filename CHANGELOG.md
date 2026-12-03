@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed (develop) - 0.2.2-preview
+- 0.2.1 wrote `bisr_build.json` without `rom_sha1` and `profile` (a code comment
+  hid them), so every build was reported as "belongs to a different ROM". The
+  fields now come from `setup_game.build_info()`, which is unit-tested.
+
 ### Fixed (develop) - game did not start from BISR.exe (0.2.1-preview)
 - The game program reads its data files from the ROM while it runs and looked
   only for `<build>/orig/baserom.nds`, which the BISR build never creates, so it

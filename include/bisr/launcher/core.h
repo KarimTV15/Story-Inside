@@ -14,7 +14,7 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.1-preview";
+inline constexpr std::string_view kVersion = "0.2.2-preview";
 // bisr_build.json "format": 2 = the game program takes --rom (0.2.0 builds could not start).
 inline constexpr int kBuildFormat = 2;
 

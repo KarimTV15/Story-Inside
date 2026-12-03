@@ -106,6 +106,18 @@ def verify_modules(dsd, work, extract, rom_sha1, env):
     return "modules"
 
 
+BUILD_FORMAT = 2   # BISR: 2 = the game program takes --rom <file> (needed to start)
+
+
+def build_info(tag, rom_sha1, exe_sha256, verification, seconds):
+    """BISR: contents of bisr_build.json, which the launcher checks before PLAY."""
+    return {
+        "format": BUILD_FORMAT, "bisr": tag, "profile": "eur", "rom_sha1": rom_sha1,
+        "exe": "build/pc/bis_pc.exe", "exe_sha256": exe_sha256,
+        "extract": "extract/eur", "verification": verification, "seconds": seconds,
+    }
+
+
 def find_sdl(root):
     for d in sorted((root / "tools").glob("SDL3-*"), reverse=True):
         mingw = d / "x86_64-w64-mingw32"
@@ -253,11 +265,8 @@ def main():
     exe = out / "bis_pc.exe"
     if not exe.exists() or exe.stat().st_size == 0 or not (out / "SDL3.dll").exists():
         fail("the linker did not produce build/pc/bis_pc.exe")
-    info_path.write_text(json.dumps({
-        "format": 2, "bisr": a.tag,   # BISR: 2 = the program takes --rom <file> (needed to start) "profile": "eur", "rom_sha1": rom_sha1,
-        "exe": "build/pc/bis_pc.exe", "exe_sha256": sha1_of(exe, "sha256").lower(),
-        "extract": "extract/eur", "verification": verification, "seconds": round(time.time() - t0),
-    }, indent=2) + "\n")
+    info_path.write_text(json.dumps(build_info(a.tag, rom_sha1, sha1_of(exe, "sha256").lower(), verification,
+                                               round(time.time() - t0)), indent=2) + "\n")
     progress(1.00, f"Done in {time.time() - t0:.0f} s")
     return 0
 
