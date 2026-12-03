@@ -16,8 +16,8 @@ _Last updated: 2026-12-03_
 
 | Status | Value |
 |--------|-------|
-| LOCAL COMMIT | foundation commit on `claude/vigilant-bardeen-05jbjx` — see `git log` |
-| PUSHED | see `git log origin/claude/vigilant-bardeen-05jbjx` |
+| LOCAL COMMIT | `4d10929` build: add project foundation (plus this state update) |
+| PUSHED | **No.** Push on 2026-12-03 failed: HTTP 403, Claude GitHub App has no access to KarimTV15/Story-Inside. Latest pushed commit is still `5016906`. |
 | CI VERIFIED | not yet — no GitHub Actions run confirmed |
 | RELEASED | none |
 
@@ -33,6 +33,7 @@ None. Nothing is playable. Current work is project foundation only.
 ## Outstanding items
 
 - Choose a project license (no LICENSE file yet).
+- Fix GitHub access (connect GitHub / install the Claude GitHub App), then push.
 - Decide whether to create `develop` from this branch and merge to `main`.
 - Identify reference projects (e.g. an existing bis-recomp effort) and record
   their exact URLs and commits in `references/REFERENCES.md`.
