@@ -1,0 +1,83 @@
+# ---------------------------------------------------------------
+# BISR .gitignore
+# Never commit ROMs, extracted/generated game data, saves,
+# firmware/BIOS dumps, proprietary toolchains or credentials.
+# ---------------------------------------------------------------
+
+# --- Build output ---
+build/
+build-*/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+.vs/
+.vscode/
+.idea/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+
+# --- ROM / game data (copyrighted) ---
+*.nds
+*.NDS
+*.srl
+*.dsi
+*.ids
+*.zip
+*.7z
+*.rar
+/orig/
+/roms/
+/rom/
+/extract/
+/extracted/
+/assets_extracted/
+
+# --- ROM-derived generated code / binaries ---
+/generated/
+/recomp_output/
+
+# --- Firmware / BIOS dumps ---
+bios7.bin
+bios9.bin
+biosnds7.rom
+biosnds9.rom
+firmware.bin
+*.bios
+*.firmware
+
+# --- Saves & user progress ---
+*.sav
+*.dsv
+*.ds[0-9]
+/saves/
+
+# --- Proprietary toolchains / licenses ---
+license.dat
+/CodeWarrior/
+/mwccarm/
+
+# --- Credentials & secrets ---
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.token
+
+# --- Local / scratch ---
+/private/
+/local/
+/scratch/
+*.log
+
+# --- Cloned reference repositories (tracked only via REFERENCES.md) ---
+references/*/
