@@ -28,6 +28,9 @@
   integer scaling; touch follows the bottom screen wherever it is drawn.
 
 ### Fixed (develop)
+- Soft reset when started from BISR.exe: the game exits with code 75 and the
+  launcher starts it again (re-executing itself would have looked like the
+  game closed).
 - `gen_ninja.py`: paths with spaces broke compilation.
 
 ### Added (develop)

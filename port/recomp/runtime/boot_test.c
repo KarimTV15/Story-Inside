@@ -1618,6 +1618,8 @@ int main(int argc, char **argv) {
     if (reset_requested && !getenv("BIS_NO_RESTART")) {
         printf("Soft-Reset: Neustart\n");
         frontend_shutdown();
+        /* BISR.exe restarts the game itself (it waits for this process): exit code 75 */
+        if (getenv("BISR_RESTART_EXIT")) return 75;
         restart_self();   /* kehrt nur bei einem Fehler zurück */
         return 1;
     }

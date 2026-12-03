@@ -118,6 +118,7 @@ struct App {
     fs::path work;
 
     bool hashing = false, building = false, game_running = false;
+    bool game_running_since_reset = false;   // append to game.log after a soft reset
     HANDLE job{};
     std::ofstream build_log;
     int current_stage = -1;
@@ -227,7 +228,7 @@ void update_buttons() {
     EnableWindow(g.play, supported && playable && !g.building && !g.hashing && !g.game_running);
     ShowWindow(g.cancel, g.building ? SW_SHOW : SW_HIDE);
     ShowWindow(g.build, g.building ? SW_HIDE : SW_SHOW);
-    set_text(g.build, playable ? "Rebuild game" : "Build game");
+    set_text(g.build, playable ? "REBUILD GAME" : "BUILD GAME");
 }
 
 void show_stages() {
@@ -260,7 +261,7 @@ void show_rom() {
         s += "Game code:     " + code + "\r\n";
         s += "File size:     " + size_text(r.file_size) + "\r\n";
         s += "SHA-1:         " + r.sha1 + "\r\n";
-        s += "SHA-256:       " + r.sha256 + "\r\n";
+        s += "SHA-256:\r\n  " + r.sha256 + "\r\n";
         s += std::string("Compatibility: ") + rom::to_string(r.id.status) + "\r\n";
         s += "               " + r.id.reason + "\r\n";
         if (r.id.status == rom::RomStatus::Supported) {
@@ -589,10 +590,12 @@ void play() {
     fs::create_directories(g.paths.logs(), ec);
     const auto log_path = g.paths.logs() / "game.log";
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE out = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS,
-                             FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE out = CreateFileW(log_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, &sa,
+                             g.game_running_since_reset ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     const auto args = play_command_args(g.build_state, save, g.settings);
-    HANDLE proc = start_process(g.build_state.exe, args, g.build_state.exe.parent_path(), out, nullptr);
+    // Soft reset in the game: it exits with 75 and BISR starts it again (see on_game_done).
+    const std::wstring env = std::wstring(L"BISR_RESTART_EXIT=1") + L'\0';
+    HANDLE proc = start_process(g.build_state.exe, args, g.build_state.exe.parent_path(), out, nullptr, env);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!proc) {
         set_status("Could not start the game: " + last_error_text());
@@ -616,6 +619,13 @@ void play() {
 void on_game_done(DWORD code) {
     g.game_running = false;
     update_buttons();
+    if (code == 75) {   // soft reset (L+R+Start+Select): save is written, start again
+        log_line("Soft reset: starting the game again");
+        g.game_running_since_reset = true;
+        play();
+        g.game_running_since_reset = false;
+        return;
+    }
     if (code == 0) {
         set_status("Game closed. Your progress is saved.");
     } else if (code == 2) {

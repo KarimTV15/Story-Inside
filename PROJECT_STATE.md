@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## Windows app status (BISR.exe)
@@ -31,7 +31,7 @@ commit as the work it describes, so it cannot name its own hash.
 |---|---|
 | Launcher implemented | Yes: `src/launcher/` (`core.cpp` logic, `win32_main.cpp` window) |
 | Launcher built | Cross-compiled with MinGW (warnings as errors) in the dev container; CI job *Windows package* builds it on Windows - see CI row below |
-| Launcher window seen | CI screenshot (artifact `launcher-screenshot`, also base64 in the job log); Wine crashes in the dev container |
+| Launcher window seen | Yes, on the CI Windows runner (run 47190295916): window, ROM panel (synthetic non-game file shown as UNKNOWN ROM with SHA-1/SHA-256), build stages, Build/Play disabled for an unsupported file |
 | ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
 | Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
 | Bundled toolchain works | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
@@ -76,9 +76,10 @@ Europe `CLJP` revision 0, 134217728 bytes, SHA-1
 
 ## Outstanding
 
-- dsd 0.12.1 is the newest release; that it reads `port/config/eur` exactly
-  as the upstream author's dsd did is only confirmed once a build with the
-  ROM succeeds (running dsd in the dev container was not permitted).
+- dsd 0.12.1 is the newest release and its binary contains every key that
+  `port/config/eur` uses (incl. `enable_dsprot`); that it reads the config
+  exactly as upstream's dsd did is only confirmed once a build with the ROM
+  succeeds.
 - Installer (`BISR-Setup-x64.exe`): not made; the portable zip comes first.
 
 - **Play test on Windows with the real ROM** (owner): run BISR.exe, build,
