@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## What works, and how it is verified
@@ -53,6 +53,11 @@ Europe `CLJP` revision 0, 134217728 bytes, SHA-1
 `bisr-rominfo <rom>` or `Get-FileHash -Algorithm SHA1 <rom>`.
 
 ## Outstanding
+
+- A Windows tool setup script (downloading w64devkit, Ninja, dsd, SDL3 into
+  `port/tools`) was not written: the exact release assets and the dsd
+  version that matches `port/config/eur` could not be verified from the dev
+  environment.
 
 - **Play test on Windows with the real ROM** (owner): verify touch, mic,
   controller; find what breaks in battles, saving and progression.
