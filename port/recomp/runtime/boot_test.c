@@ -36,6 +36,7 @@
 #include "sound.h"
 #include "png.h"
 #include "restart.h"
+#include "text_speed.h"
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -1492,6 +1493,10 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--ff-speed") && i + 1 < argc) { set_option_env("BIS_FF_SPEED", argv[++i]); continue; }
         if (!strcmp(a, "--ff-mode") && i + 1 < argc) { set_option_env("BIS_FF_MODE", argv[++i]); continue; }
         if (!strcmp(a, "--pad-layout") && i + 1 < argc) { set_option_env("BIS_PAD_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--text-speed") && i + 1 < argc) { set_option_env("BIS_TEXT_SPEED", argv[++i]); continue; }
+        if (!strcmp(a, "--layout") && i + 1 < argc) { set_option_env("BIS_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
+        if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
@@ -1539,6 +1544,7 @@ int main(int argc, char **argv) {
         watch_lo = (uint32_t)strtoul(argv[5], &colon, 16);
         watch_hi = watch_lo + (*colon == ':' ? (uint32_t)strtoul(colon + 1, NULL, 16) : 4);
     }
+    text_speed_set(text_speed_parse(getenv("BIS_TEXT_SPEED")));   /* BISR */
     if (getenv("BIS_CARD_DELAY")) card_delay = (uint32_t)strtoul(getenv("BIS_CARD_DELAY"), NULL, 0);
     if (getenv("BIS_DUMP_EVERY")) dump_every = strtoull(getenv("BIS_DUMP_EVERY"), NULL, 0);   /* Bild alle N Frames */
     if (getenv("BIS_DUMP_FROM")) dump_from = strtoull(getenv("BIS_DUMP_FROM"), NULL, 0);

@@ -31,10 +31,10 @@ commit as the work it describes, so it cannot name its own hash.
 |---|---|
 | Launcher implemented | Yes: `src/launcher/` (`core.cpp` logic, `win32_main.cpp` window) |
 | Launcher built | Cross-compiled with MinGW (warnings as errors) in the dev container; CI job *Windows package* builds it on Windows - see CI row below |
-| Launcher window seen | Not yet: Wine crashes in the dev container; CI uploads a screenshot artifact (`launcher-screenshot`) |
+| Launcher window seen | CI screenshot (artifact `launcher-screenshot`, also base64 in the job log); Wine crashes in the dev container |
 | ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
 | Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
-| Bundled toolchain works | CI smoke test (bundled GCC + SDL3 compile and link the full runtime against ROM-free stubs; tools start) - see CI row |
+| Bundled toolchain works | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
 | ROM extraction tested | **No** (needs the ROM) |
 | Native code generation tested | **No** (needs the ROM) |
 | Native compilation tested | Only the ROM-free runtime part (CI). Generated game code: **no** |
@@ -42,7 +42,7 @@ commit as the work it describes, so it cannot name its own hash.
 | Gameplay tested | **No** |
 | EU compatibility tested | **No** (profile from upstream, upstream reports boot to field) |
 | USA compatibility tested | **No**: recognised only, no recompiler profile |
-| Artifact | `BISR-Windows-x64.zip` from the *Windows package* CI job (artifact `BISR-Windows-x64`); local test build: 99.7 MiB, 5794 files |
+| Artifact | `BISR-Windows-x64.zip` (99.7 MiB, 5794 files) in artifact `BISR-Windows-x64` of each *Windows package* CI run; first: run 47189483398, https://github.com/KarimTV15/Story-Inside/actions/runs/47189483398 (that run failed overall only on the macOS job) |
 
 ## What works, and how it is verified
 
@@ -59,8 +59,8 @@ commit as the work it describes, so it cannot name its own hash.
 | Soft reset restarts the program with the same arguments | Unit test; **untested in game** |
 | Controller mapping | Unit tests; **untested with a real controller** |
 | Fast forward, volume | Compiles and links (CI); **untested in game** |
-| Faster text | **Not implemented**: needs the BIS message-reveal routine, which can only be located and checked with the ROM |
-| Screen layouts (horizontal, single screen, swap) | **Not implemented** yet (vertical layout, fullscreen, resizing, sharp/smooth filter exist) |
+| Faster text (Original/1.5x/2x/Instant) | Hook on `clMesWin::advanceText` (EUR 0x0200ef50, size 0x4d8 identical in `port/config/eur` and mlbis-decomp; struct offsets from the matched decompilation). Flag logic unit-tested; **untested in game** |
+| Screen layouts (vertical, side by side, single screen, swap, integer scaling) | Geometry and touch mapping unit-tested; **untested in game** |
 
 ## Gameplay milestone
 

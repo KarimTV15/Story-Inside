@@ -14,3 +14,4 @@ OS_LoadContext              hle_OS_LoadContext              ORIGINAL   Wechsel z
 OS_SelectThread             hle_OS_SelectThread             SIMULIERT  Original; kein Thread bereit -> Leerlauf-Frame, neu waehlen
 OS_IrqHandler_ThreadSwitch  hle_OS_IrqHandler_ThreadSwitch  SIMULIERT  IRQ-Queue wecken wie Original, Wechsel erst am sicheren Punkt
 func_01ff8d18               hle_itcm_01ff8d18               ORIGINAL   Selbstmodifizierend (DSProtect): fuehrt aus, was gerade im ITCM steht (siehe smc.c)
+func_0200ef50               hle_mes_advance_text            SIMULIERT  BISR: Textgeschwindigkeit (clMesWin::advanceText; Original wird aufgerufen)

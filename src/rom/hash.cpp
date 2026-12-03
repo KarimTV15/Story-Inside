@@ -150,7 +150,7 @@ std::array<std::uint8_t, 32> Sha256::finish() {
     for (int i = 0; i < 8; ++i) len[i] = std::uint8_t(bits >> (56 - 8 * i));
     update({len, 8});
     std::array<std::uint8_t, 32> out{};
-    for (int i = 0; i < 8; ++i) {
+    for (std::size_t i = 0; i < 8; ++i) {
         out[4 * i] = std::uint8_t(h_[i] >> 24);
         out[4 * i + 1] = std::uint8_t(h_[i] >> 16);
         out[4 * i + 2] = std::uint8_t(h_[i] >> 8);

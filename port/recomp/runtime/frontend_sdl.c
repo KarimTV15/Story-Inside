@@ -47,6 +47,19 @@ static SDL_Gamepad *pads[MAX_PADS];
  * instead of the sound card, only every n-th frame is drawn, and the sound of the skipped
  * frames is dropped so audio does not lag behind afterwards. Game logic still runs every
  * frame, so timing inside the game stays exact. */
+/* BISR: screen arrangement (BIS_LAYOUT=vertical|horizontal|top|bottom, BIS_SWAP=1,
+ * BIS_INTEGER=1 for whole-number scaling). F10 swaps the screens while playing. */
+static ScreenLayout screen_layout = SCREEN_VERTICAL;
+static int screen_swap, integer_scale;
+static ScreenGeometry geo;
+
+static void apply_layout(void) {
+    screen_geometry(screen_layout, screen_swap, &geo);
+    SDL_SetRenderLogicalPresentation(ren, geo.w, geo.h,
+                                     integer_scale ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+                                                   : SDL_LOGICAL_PRESENTATION_LETTERBOX);
+}
+
 static int ff_speed = 3, ff_toggle_mode, ff_toggled, ff_active;
 static uint64_t ff_frame;
 
@@ -56,7 +69,8 @@ static uint64_t ff_frame;
  *   BIS_FILTER=smooth   weiche statt scharfer Pixel
  *   BIS_MUTE=1          ohne Ton
  *   BIS_VOLUME=0..100   BISR: Lautstaerke in Prozent (Standard 100)
- *   BIS_FF_SPEED=2..4, BIS_FF_MODE=hold|toggle   BISR: Vorspulen mit Tab */
+ *   BIS_FF_SPEED=2..4, BIS_FF_MODE=hold|toggle   BISR: Vorspulen mit Tab
+ *   BIS_LAYOUT=vertical|horizontal|top|bottom, BIS_SWAP=1, BIS_INTEGER=1   BISR: Anzeige */
 static int env_int(const char *name, int def) {
     const char *s = SDL_getenv(name);
     return s && *s ? SDL_atoi(s) : def;
@@ -88,18 +102,27 @@ int frontend_init(void) {
         const char *m = SDL_getenv("BIS_FF_MODE");
         ff_toggle_mode = m && SDL_strcasecmp(m, "toggle") == 0;
     }
+    {
+        const char *l = SDL_getenv("BIS_LAYOUT");
+        if (l && SDL_strcasecmp(l, "horizontal") == 0) screen_layout = SCREEN_HORIZONTAL;
+        else if (l && SDL_strcasecmp(l, "top") == 0) screen_layout = SCREEN_TOP_ONLY;
+        else if (l && SDL_strcasecmp(l, "bottom") == 0) screen_layout = SCREEN_BOTTOM_ONLY;
+        screen_swap = env_int("BIS_SWAP", 0) != 0;
+        integer_scale = env_int("BIS_INTEGER", 0) != 0;
+        screen_geometry(screen_layout, screen_swap, &geo);
+    }
     int scale = env_int("BIS_SCALE", 2);
     if (scale < 1) scale = 1;
     if (scale > 4) scale = 4;
     SDL_Rect usable;
     if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable))
-        while (scale > 1 && 384 * scale + 40 > usable.h) scale--;   /* Titelleiste mitrechnen */
-    win = SDL_CreateWindow("Mario & Luigi: Bowser's Inside Story - PC (prototype)", 256 * scale, 384 * scale, SDL_WINDOW_RESIZABLE);
+        while (scale > 1 && (geo.h * scale + 40 > usable.h || geo.w * scale > usable.w)) scale--;   /* Titelleiste mitrechnen */
+    win = SDL_CreateWindow("Mario & Luigi: Bowser's Inside Story - PC (prototype)", geo.w * scale, geo.h * scale, SDL_WINDOW_RESIZABLE);
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 0; }
     ren = SDL_CreateRenderer(win, NULL);
     if (!ren) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 0; }
     SDL_SetRenderVSync(ren, 0);
-    SDL_SetRenderLogicalPresentation(ren, 256, 384, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    apply_layout();   /* BISR */
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 384);
     if (!tex) { fprintf(stderr, "SDL_CreateTexture: %s\n", SDL_GetError()); return 0; }
     const char *filter = SDL_getenv("BIS_FILTER");
@@ -109,6 +132,15 @@ int frontend_init(void) {
     next_frame_ns = SDL_GetTicksNS();
     fps_t0 = next_frame_ns;
     return 1;
+}
+
+/* BISR: each 256x192 screen at its place in the chosen layout */
+static void draw_screens(void) {
+    SDL_FRect src_top = {0, 0, 256, 192}, src_bot = {0, 192, 256, 192};
+    SDL_FRect dst_top = {(float)geo.top_x, (float)geo.top_y, 256, 192};
+    SDL_FRect dst_bot = {(float)geo.bot_x, (float)geo.bot_y, 256, 192};
+    if (geo.show_top) SDL_RenderTexture(ren, tex, &src_top, &dst_top);
+    if (geo.show_bottom) SDL_RenderTexture(ren, tex, &src_bot, &dst_bot);
 }
 
 void frontend_present(const uint32_t *top, const uint32_t *bottom) {
@@ -137,7 +169,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
     }
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-    SDL_RenderTexture(ren, tex, NULL, NULL);
+    draw_screens();
     SDL_RenderPresent(ren);
 
     /* Ton dieses Bildes weitergeben. Liegt schon viel in der Warteschlange (Spiel lief
@@ -210,6 +242,7 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.scancode == SDL_SCANCODE_ESCAPE) return 0;
             if (e.key.scancode == SDL_SCANCODE_TAB && ff_toggle_mode) ff_toggled = !ff_toggled;
+            if (e.key.scancode == SDL_SCANCODE_F10) { screen_swap = !screen_swap; apply_layout(); }
             if (e.key.scancode == SDL_SCANCODE_F11)
                 SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
         }
@@ -219,7 +252,7 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
             float lx, ly;
             int tx, ty;
             SDL_RenderCoordinatesFromWindow(ren, e.button.x, e.button.y, &lx, &ly);
-            mouse_touching = input_map_touch(lx, ly, &tx, &ty);
+            mouse_touching = screen_touch(&geo, lx, ly, 0, &tx, &ty);
             if (mouse_touching) cursor_visible = 0;
         }
         if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) mouse_touching = 0;
@@ -262,13 +295,10 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
         SDL_GetMouseState(&mx, &my);
         SDL_RenderCoordinatesFromWindow(ren, mx, my, &lx, &ly);
         /* Ziehen über den Rand hinaus: am Rand festhalten statt loslassen */
-        if (lx < 0) lx = 0;
-        if (lx > 255) lx = 255;
-        if (ly < 192) ly = 192;
-        if (ly > 383) ly = 383;
-        host_in.touch_down = 1;
-        host_in.touch_x = (int)lx;
-        host_in.touch_y = (int)ly - 192;
+        int tx = 0, ty = 0;
+        host_in.touch_down = screen_touch(&geo, lx, ly, 1, &tx, &ty);
+        host_in.touch_x = tx;
+        host_in.touch_y = ty;
     } else if (pad_touch) {
         host_in.touch_down = 1;
         host_in.touch_x = (int)cursor_x;
@@ -300,7 +330,7 @@ void frontend_wait_close(const char *reason) {
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) break;
         }
         SDL_RenderClear(ren);
-        SDL_RenderTexture(ren, tex, NULL, NULL);
+        draw_screens();
         SDL_RenderPresent(ren);
     }
     SDL_Quit();

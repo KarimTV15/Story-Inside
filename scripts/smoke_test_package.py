@@ -63,7 +63,7 @@ def main():
     stubs = ROOT / "port" / "recomp" / "test" / "romfree"
     sources = ["boot_test.c", "sched.c", "threads_hle.c", "arm7_hle.c", "card.c", "vram.c", "render2d.c",
                "gpu3d.c", "smc.c", "png.c", "hostprof.c", "sound.c", "frontend_sdl.c", "arm7_spi.c",
-               "input_map.c", "restart.c"]
+               "input_map.c", "restart.c", "text_speed.c"]
     out = scratch / "romfree"
     out.mkdir()
     env = dict(os.environ, PATH=str(gcc.parent) + os.pathsep + os.environ["PATH"])

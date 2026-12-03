@@ -699,7 +699,7 @@ void open_settings() {
         g_settings_combos.push_back(c);
         y += row;
     }
-    HWND note = make(L"STATIC", L"Applies the next time you click PLAY. While playing: F11 fullscreen, Tab fast forward.",
+    HWND note = make(L"STATIC", L"Applies the next time you click PLAY. While playing: F10 swap screens, F11 fullscreen, Tab fast forward.",
                      SS_LEFT, -1, g_settings);
     MoveWindow(note, px(14), y + px(4), w - px(28), px(22), TRUE);
     HWND ok = make(L"BUTTON", L"Save", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_SETTINGS_OK, g_settings);
@@ -725,6 +725,7 @@ void show_controls() {
                 L"  Left mouse button\t\tTouch screen (bottom screen)\n"
                 L"  M (hold)\t\tMicrophone (blow)\n"
                 L"  Tab\t\t\tFast forward\n"
+                L"  F10\t\t\tSwap screens\n"
                 L"  F11 / Esc\t\tFullscreen / Quit\n"
                 L"  L + R + Start + Select\tSoft reset\n\n"
                 L"Controller (Xbox, PlayStation and other SDL controllers, plug in any time)\n"

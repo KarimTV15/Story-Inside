@@ -43,6 +43,44 @@ int input_map_touch(float lx, float ly, int *x, int *y) {
     return 1;
 }
 
+void screen_geometry(ScreenLayout layout, int swap, ScreenGeometry *g) {
+    g->show_top = g->show_bottom = 1;
+    g->top_x = g->top_y = g->bot_x = g->bot_y = 0;
+    switch (layout) {
+    case SCREEN_HORIZONTAL:
+        g->w = 512; g->h = 192;
+        if (swap) g->top_x = 256; else g->bot_x = 256;
+        break;
+    case SCREEN_TOP_ONLY:
+    case SCREEN_BOTTOM_ONLY: {
+        int bottom = (layout == SCREEN_BOTTOM_ONLY) != (swap != 0);
+        g->w = 256; g->h = 192;
+        g->show_top = !bottom;
+        g->show_bottom = bottom;
+        break;
+    }
+    case SCREEN_VERTICAL:
+    default:
+        g->w = 256; g->h = 384;
+        if (swap) g->top_y = 192; else g->bot_y = 192;
+        break;
+    }
+}
+
+int screen_touch(const ScreenGeometry *g, float lx, float ly, int clamp, int *x, int *y) {
+    if (!g->show_bottom) return 0;
+    float px = lx - (float)g->bot_x, py = ly - (float)g->bot_y;
+    int inside = px >= 0.0f && px < 256.0f && py >= 0.0f && py < 192.0f;
+    if (!inside && !clamp) return 0;
+    if (px < 0.0f) px = 0.0f;
+    if (px > 255.0f) px = 255.0f;
+    if (py < 0.0f) py = 0.0f;
+    if (py > 191.0f) py = 191.0f;
+    *x = (int)px;
+    *y = (int)py;
+    return 1;
+}
+
 void input_map_cursor_step(const PadState *p, float speed, float *cx, float *cy) {
     float dx = 0, dy = 0;
     if (p->rx > PAD_STICK_DEADZONE || p->rx < -PAD_STICK_DEADZONE) dx = (float)p->rx / 32767.0f;

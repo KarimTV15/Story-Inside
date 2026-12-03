@@ -22,6 +22,10 @@
   a half-finished extraction is redone instead of reused.
 - Fast forward (Tab, hold or toggle, 2-4x; game logic runs every frame,
   drawing and sound are skipped) and a volume setting.
+- Text speed (Original, 1.5x, 2x, Instant): hook on `clMesWin::advanceText`
+  (EUR 0x0200ef50) that sets its reveal flags; the game keeps its speed.
+- Screen layouts: vertical, side by side, top or bottom only, swap (F10),
+  integer scaling; touch follows the bottom screen wherever it is drawn.
 
 ### Fixed (develop)
 - `gen_ninja.py`: paths with spaces broke compilation.

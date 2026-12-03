@@ -42,6 +42,27 @@ void input_map_to_ds(uint16_t pressed, uint16_t *keys, uint16_t *xy);
  * Returns 1 and the DS pixel if (lx, ly) lies on the bottom screen. */
 int input_map_touch(float lx, float ly, int *x, int *y);
 
+/* Screen arrangement in the window (BISR display options). */
+typedef enum {
+    SCREEN_VERTICAL = 0,     /* top above bottom, 256x384 (DS) */
+    SCREEN_HORIZONTAL = 1,   /* side by side, 512x192 */
+    SCREEN_TOP_ONLY = 2,     /* one screen, 256x192 */
+    SCREEN_BOTTOM_ONLY = 3,
+} ScreenLayout;
+
+typedef struct ScreenGeometry {
+    int w, h;                      /* logical window size */
+    int show_top, show_bottom;
+    int top_x, top_y, bot_x, bot_y;   /* where each 256x192 screen is drawn */
+} ScreenGeometry;
+
+/* Geometry for a layout; swap exchanges the two screens' places. */
+void screen_geometry(ScreenLayout layout, int swap, ScreenGeometry *g);
+
+/* Logical window position -> bottom-screen touch pixel. Returns 1 if (lx, ly) is on the
+ * visible bottom screen; with clamp (dragging) positions outside are pulled onto its edge. */
+int screen_touch(const ScreenGeometry *g, float lx, float ly, int clamp, int *x, int *y);
+
 /* Virtual stylus moved by the right stick (for gamepad-only play).
  * Moves (*cx, *cy) by the stick, at most `speed` pixels per frame, clamped
  * to the bottom screen. */

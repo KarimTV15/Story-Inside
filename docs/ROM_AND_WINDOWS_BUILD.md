@@ -144,6 +144,7 @@ Logs go to the console. Please report which scene you reached and any
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
 | Tab | Fast forward (hold; "toggle" and 2x/3x/4x in BISR.exe settings) |
+| F10 | Swap the screens (layouts: BISR.exe settings) |
 | F11 / Esc | Fullscreen / Quit |
 | L + R + Start + Select | The game's soft reset: the window closes and the game restarts (save is kept) |
 

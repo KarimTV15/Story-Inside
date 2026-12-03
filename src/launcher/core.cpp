@@ -221,9 +221,17 @@ const std::vector<Setting>& settings_schema() {
         {"scale", "Window size", "Initial size; reduced automatically if it does not fit the screen.",
          {{"2", "2x"}, {"1", "1x"}, {"3", "3x"}, {"4", "4x"}}},
         {"fullscreen", "Start in fullscreen", "F11 switches while playing.", {{"0", "Off"}, {"1", "On"}}},
+        {"layout", "Screens", "Arrangement of the two DS screens.",
+         {{"vertical", "Vertical (DS)"}, {"horizontal", "Side by side"}, {"top", "Top screen only"},
+          {"bottom", "Bottom screen only"}}},
+        {"swap", "Swap screens", "F10 swaps while playing.", {{"0", "Off"}, {"1", "On"}}},
+        {"integer", "Integer scaling", "Whole-number scaling only (sharpest, may leave borders).",
+         {{"0", "Off"}, {"1", "On"}}},
         {"filter", "Pixel filter", "Sharp keeps the original pixels.", {{"sharp", "Sharp"}, {"smooth", "Smooth"}}},
         {"volume", "Volume", "Sound volume.",
          {{"100", "100 %"}, {"80", "80 %"}, {"60", "60 %"}, {"40", "40 %"}, {"20", "20 %"}, {"0", "Muted"}}},
+        {"text_speed", "Text speed", "Dialogue only; the game itself keeps its speed.",
+         {{"1", "Original"}, {"1.5", "1.5x"}, {"2", "2x"}, {"instant", "Instant"}}},
         {"ff_speed", "Fast forward speed", "Hold Tab while playing.", {{"3", "3x"}, {"2", "2x"}, {"4", "4x"}}},
         {"ff_mode", "Fast forward key", "Hold Tab, or press Tab to switch on and off.",
          {{"hold", "Hold"}, {"toggle", "Toggle"}}},
@@ -285,6 +293,12 @@ std::vector<std::string> Settings::game_args() const {
     std::vector<std::string> a{"--scale", get("scale"), "--filter", get("filter"), "--volume", get("volume"),
                                "--ff-speed", get("ff_speed"), "--ff-mode", get("ff_mode"),
                                "--pad-layout", get("pad_layout"), "--card-delay", get("card_delay")};
+    a.emplace_back("--text-speed");
+    a.push_back(get("text_speed"));
+    a.emplace_back("--layout");
+    a.push_back(get("layout"));
+    if (get("swap") == "1") a.emplace_back("--swap-screens");
+    if (get("integer") == "1") a.emplace_back("--integer-scale");
     if (get("fullscreen") == "1") a.emplace_back("--fullscreen");
     return a;
 }

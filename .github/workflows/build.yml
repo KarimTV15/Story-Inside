@@ -169,6 +169,16 @@ jobs:
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           New-Item -ItemType Directory -Force dist | Out-Null
           $bmp.Save("dist/launcher-screenshot.png")
+          # Half-size copy in the log as base64 (between markers), for viewers without artifact access
+          $small = New-Object System.Drawing.Bitmap ([int]($b.Width / 2)), ([int]($b.Height / 2))
+          $g2 = [System.Drawing.Graphics]::FromImage($small)
+          $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $g2.DrawImage($bmp, 0, 0, $small.Width, $small.Height)
+          $ms = New-Object System.IO.MemoryStream
+          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          Write-Output "BISR-SCREENSHOT-BEGIN"
+          [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output $_ }
+          Write-Output "BISR-SCREENSHOT-END"
           Stop-Process -Id $p.Id -Force
       - name: Upload BISR-Windows-x64
         uses: actions/upload-artifact@v4

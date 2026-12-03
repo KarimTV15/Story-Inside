@@ -165,7 +165,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     sources = ["boot_test.c", "sched.c", "threads_hle.c", "arm7_hle.c", "card.c", "vram.c",
                "render2d.c", "gpu3d.c", "smc.c", "png.c", "hostprof.c", "sound.c", "frontend_sdl.c",
-               "arm7_spi.c", "input_map.c", "restart.c"]  # BISR: touch/mic/PM, controller, soft reset
+               "arm7_spi.c", "input_map.c", "restart.c", "text_speed.c"]  # BISR: touch/mic/PM, controller, soft reset
     objs = sorted((work / "build" / "recomp" / "obj").glob("*.o"))
     if not objs:
         fail("no compiled objects found in build/recomp/obj")
