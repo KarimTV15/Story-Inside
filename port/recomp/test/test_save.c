@@ -26,6 +26,7 @@ void wr32(uint32_t a, uint32_t v) { wr16(a, v); wr16(a + 2, v >> 16); }
 void hle_hit(HleCat cat, const char *what) { (void)cat; (void)what; }
 int platform_inhibit_irq;
 void sound_command_list(uint32_t list) { (void)list; }
+void platform_request_reset(void) { abort(); }
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { failures++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)

@@ -248,6 +248,15 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
 
 void frontend_host_input(HostInput *out) { *out = host_in; }
 
+void frontend_shutdown(void) {
+    for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_CloseGamepad(pads[i]); pads[i] = NULL; }
+    if (audio) { SDL_DestroyAudioStream(audio); audio = NULL; }
+    if (tex) { SDL_DestroyTexture(tex); tex = NULL; }
+    if (ren) { SDL_DestroyRenderer(ren); ren = NULL; }
+    if (win) { SDL_DestroyWindow(win); win = NULL; }
+    SDL_Quit();
+}
+
 void frontend_wait_close(const char *reason) {
     char title[256];
     SDL_snprintf(title, sizeof title, "Stopped: %s  (report in the console or log, close the window to exit)", reason);

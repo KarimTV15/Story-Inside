@@ -35,6 +35,7 @@
 #include "gpu3d.h"
 #include "sound.h"
 #include "png.h"
+#include "restart.h"
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -103,6 +104,12 @@ static void stop(const char *why) {
     sched_stop(&cpu);
 }
 void platform_stop(const char *why) { stop(why); }
+/* BISR: Soft-Reset (L+R+Start+Select -> OS_ResetSystem), siehe main() */
+static int reset_requested;
+void platform_request_reset(void) {
+    reset_requested = 1;
+    stop("Soft-Reset");
+}
 
 /* Zählerbasierter Takt: alle 2^22 Speicherzugriffe ein Frame, auch wenn kein
  * Thread schläft (für Warteschleifen, die ohne zu schlafen auf Interrupts warten).
@@ -1488,6 +1495,7 @@ static int take_options(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;
     dbg_dmalog = getenv("BIS_DMALOG") != NULL; dbg_cardlog = getenv("BIS_CARDLOG") != NULL;
@@ -1594,6 +1602,15 @@ int main(int argc, char **argv) {
     sched_run(&cpu, BOOT_THREAD_KEY, boot_entry, NULL);
     hostprof_stop();
     arm7_flush_save();   /* Spielstand sichern (nur mit --save) */
+#ifdef PLATFORM_SDL
+    /* BISR: Soft-Reset im Spiel = Programm mit denselben Argumenten neu starten */
+    if (reset_requested && !getenv("BIS_NO_RESTART")) {
+        printf("Soft-Reset: Neustart\n");
+        frontend_shutdown();
+        restart_self();   /* kehrt nur bei einem Fehler zurück */
+        return 1;
+    }
+#endif
 #ifndef PLATFORM_SDL
     dump_frame("ende");
 #endif

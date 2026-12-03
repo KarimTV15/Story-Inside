@@ -123,6 +123,7 @@ Logs go to the console. Please report which scene you reached and any
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
 | F11 / Esc | Fullscreen / Quit |
+| L + R + Start + Select | The game's soft reset: the window closes and the game restarts (save is kept) |
 
 Controllers (any SDL3-supported gamepad, plug in any time, up to 4):
 

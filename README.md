@@ -39,6 +39,8 @@ SDL3 gamepad (right stick moves a stylus cursor).
 | Touch screen | Auto-sampling acknowledged, but no samples ever sent; no calibration | Mouse or controller stylus; per-frame samples; firmware calibration that maps pixels exactly |
 | Microphone | Channel 9 unanswered: any MIC request waited forever | Full ARM7 MIC protocol; key/button = blowing |
 | Power management | Channel 8 unanswered; the mic scenes call `PM_SetAmp`, which waits for a reply | PMIC register model, utility, sync, sleep |
+| Soft reset (L+R+Start+Select) | `OS_ResetSystem` waits forever for the ARM7 | Save, then restart the program |
+| Save file | Only with `--save`; BISLauncher and `run_pc.bat` did not pass it | Always kept in `port/saves/bis.sav` |
 | Controller | Keyboard only | SDL3 gamepads, hot-plug, position or label layout |
 | Platforms | Windows only (Windows fibers) | Runtime also builds and runs its tests on Linux and macOS |
 | CI | none | Windows (MinGW + SDL3 and MSVC), Linux, macOS; ROM-free link checks of the full runtime |

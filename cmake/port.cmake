@@ -40,7 +40,7 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
-        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c
+        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/restart.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
@@ -75,3 +75,8 @@ endif()
 add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c)
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
+
+# ---- Soft-reset restart keeps the original arguments (spaces, quotes)
+add_executable(bis_test_restart ${BISR_PORT_DIR}/test/test_restart.c ${BISR_RT}/restart.c)
+bisr_port_c_options(bis_test_restart)
+add_test(NAME port_restart COMMAND bis_test_restart)

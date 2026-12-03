@@ -19,6 +19,9 @@
   when started without `--save` (BISLauncher and `run_pc.bat` did not pass it,
   so progress was lost on exit). `--no-save` disables it.
 - Save round-trip test through the ARM7 card protocol.
+- Soft reset (L+R+Start+Select): `OS_ResetSystem` waited forever for the
+  ARM7 on PXI channel 12. The windowed game now saves, closes and restarts
+  itself with the same arguments (`BIS_NO_RESTART=1` disables this).
 
 ### Changed
 - Project license: GPL-3.0-only (required by the bis-recomp import).

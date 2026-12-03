@@ -20,6 +20,7 @@ PXI-Interrupt-Handler des Spiels verteilt die Antworten an die registrierten Cal
 | 6 | Touch (TP) | BISR: Auto-Abtastung mit Maus-/Controller-Daten (1 Messung pro Frame), Firmware-Kalibrierung; `runtime/arm7_spi.c` | SIMULIERT |
 | 7 | Sound (SND) | Befehlslisten als erledigt gemeldet (`finishCommandTag`), kein Ton | SIMULIERT |
 | 8 | Power (PM) | BISR: PMIC-Register lesen/schreiben (Mikrofon-Verstärker, Hintergrundlicht), Hilfsbefehle, Sync, Schlafmodus (sofort wach); `runtime/arm7_spi.c`. Im Spiel noch nicht gesehen | SIMULIERT |
+| 12 | OS | BISR: Soft-Reset (Befehl 0x10, `OS_ResetSystem`): Spielstand sichern, Programm mit denselben Argumenten neu starten; `runtime/restart.c` | SIMULIERT |
 | 9 | Mikrofon (MIC) | BISR: Einzel- und Auto-Abtastung, Stille bzw. Rauschen beim Pusten (Taste M / L3); `runtime/arm7_spi.c`. Im Spiel noch nicht gesehen | SIMULIERT |
 
 ### Kanal 11: Karte
