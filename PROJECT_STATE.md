@@ -18,13 +18,13 @@ _Last updated: 2026-12-03_
 |--------|-------|
 | LOCAL COMMIT | none pending — local branch matches origin |
 | PUSHED | Yes. `4d10929` (foundation) and `7c4c35e` pushed 2026-12-03 to `claude/vigilant-bardeen-05jbjx`, plus this state update. |
-| CI VERIFIED | not yet — no GitHub Actions run confirmed |
+| CI VERIFIED | Yes for `5f5b76f`: [run 47164421620](https://github.com/KarimTV15/Story-Inside/actions/runs/47164421620) passed on Windows, Linux, macOS and the prohibited-data check. |
 | RELEASED | none |
 
 ## Build status
 
 - Linux (GCC 13, Ninja, `-Werror`): builds; 11/11 unit tests pass (local).
-- Windows / macOS: not verified yet; awaiting CI.
+- Windows (MSVC), macOS (AppleClang), Linux: build + unit tests pass in GitHub Actions.
 
 ## Gameplay milestone
 
