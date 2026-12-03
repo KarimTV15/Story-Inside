@@ -30,7 +30,9 @@ endfunction()
 # --- Core ROM-format library (no game data, format parsing only) ---
 add_library(bisr_rom
     src/rom/crc16.cpp
-    src/rom/nds_header.cpp)
+    src/rom/nds_header.cpp
+    src/rom/hash.cpp
+    src/rom/supported.cpp)
 target_include_directories(bisr_rom PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 bisr_set_warnings(bisr_rom)
 

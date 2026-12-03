@@ -206,6 +206,7 @@ static void rtc_command(uint32_t data) {
 /* BISR: Touch und Mikrofon sind nach arm7_spi.c umgezogen (Auto-Abtastung mit
  * Mausdaten, Kalibrierung, Mikrofon-Protokoll). */
 #define TAG_TP  6
+#define TAG_PM  8
 #define TAG_MIC 9
 
 /* ---------------------------------------------------------------- Kanal 7: Sound */
@@ -263,6 +264,9 @@ void arm7_pxi_send(uint32_t word) {
         break;
     case TAG_MIC:
         arm7_spi_mic_command(data);
+        break;
+    case TAG_PM:
+        arm7_spi_pm_command(data);   /* BISR */
         break;
     case TAG_SND:
         snd_command(data);

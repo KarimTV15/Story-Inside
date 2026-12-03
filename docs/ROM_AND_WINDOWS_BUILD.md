@@ -1,0 +1,149 @@
+# Identifying your ROM and building the game on Windows
+
+BISR never needs your ROM uploaded anywhere. Everything below runs locally on
+your PC. Nothing from the ROM is ever committed to git.
+
+## 1. Which ROM is supported
+
+| | |
+|---|---|
+| Game | Mario & Luigi: Bowser's Inside Story (Nintendo DS) |
+| Region | Europe |
+| Game code | `CLJP` |
+| Revision | `0` |
+| File size | `134217728` bytes (128 MiB, untrimmed) |
+| SHA-1 | `5F35BFBF79A0947740795DD770D99E8EEA3AC85E` |
+| CRC32 | `9C2F90A6` |
+
+The USA version (`CLJE`), the Japanese version, other revisions and trimmed
+dumps do not work. The recompiler's configuration (`port/config/eur`) describes
+exactly this binary.
+
+## 2. Checking your ROM
+
+### Quickest: PowerShell, nothing to build
+
+```powershell
+Get-FileHash -Algorithm SHA1 "C:\path\to\your.nds"
+```
+
+```powershell
+(Get-Item "C:\path\to\your.nds").Length
+```
+
+The hash must be `5F35BFBF79A0947740795DD770D99E8EEA3AC85E` and the length
+`134217728`.
+
+### Detailed: `bisr-rominfo`
+
+`bisr-rominfo` prints the cartridge header (game code, revision, ARM9/ARM7
+layout, overlay table), the SHA-1 and CRC32, and a verdict. It reads the file
+and writes nothing. Exit code 0 means "supported".
+
+With CMake and a compiler (Visual Studio 2022 or MinGW), from the repository root:
+
+```powershell
+cmake -S . -B build
+```
+
+```powershell
+cmake --build build --config Release --target bisr-rominfo
+```
+
+```powershell
+.\build\Release\bisr-rominfo.exe "C:\path\to\your.nds"
+```
+
+(With a single-config generator such as Ninja or MinGW Makefiles the program
+is `build\bisr-rominfo.exe`.)
+
+Without CMake, using the w64devkit compiler the game build needs anyway
+(`port\tools\w64devkit`), from the repository root:
+
+```bat
+port\tools\w64devkit\bin\g++.exe -std=c++20 -O2 -I include src\rom\crc16.cpp src\rom\nds_header.cpp src\rom\hash.cpp src\rom\supported.cpp tools\bisr-rominfo\main.cpp -o bisr-rominfo.exe
+```
+
+```bat
+bisr-rominfo.exe "C:\path\to\your.nds"
+```
+
+Expected last line for the right dump:
+
+```
+Result:         SUPPORTED: Europe CLJP revision 0, verified by SHA-1
+```
+
+## 3. Building and running the game (Windows)
+
+The game build is the upstream bis-recomp process, kept unchanged in `port/`.
+It recompiles **your** ROM's code to C on your PC; the result is never
+committed or distributed.
+
+Put these tools into `port\tools\` (they are git-ignored):
+
+- [w64devkit](https://github.com/skeeto/w64devkit) in `port\tools\w64devkit`
+- [Ninja](https://ninja-build.org/) as `port\tools\ninja.exe`
+- [dsd](https://github.com/AetiasHax/ds-decomp) as `port\tools\dsd.exe`
+- [SDL 3.4.20](https://github.com/libsdl-org/SDL/releases) MinGW build in `port\tools\SDL3-3.4.20`
+- Python 3 on `PATH`
+
+Then:
+
+1. Copy your ROM to `port\orig\baserom.nds`.
+2. Extract it:
+
+   ```bat
+   port\tools\dsd.exe rom extract --rom port\orig\baserom.nds --output-path port\extract\eur
+   ```
+
+3. Build and start:
+
+   ```bat
+   port\recomp\runtime\run_pc.bat
+   ```
+
+   Add `--save port\saves\bis.sav` to keep your save file between runs.
+
+Logs go to the console. Please report which scene you reached and any
+"Stopped:" message shown in the window title.
+
+## 4. Controls
+
+| Input | DS |
+|---|---|
+| W A S D / arrow keys | D-pad |
+| K / J | A / B |
+| I / U | X / Y |
+| Q / E | L / R |
+| Enter / Backspace | Start / Select |
+| Left mouse button on the bottom screen | Stylus (touch screen) |
+| M (hold) | Microphone ("blow") |
+| F11 / Esc | Fullscreen / Quit |
+
+Controllers (any SDL3-supported gamepad, plug in any time, up to 4):
+
+| Controller | DS |
+|---|---|
+| Face buttons, by position: right / bottom / top / left | A / B / X / Y |
+| D-pad or left stick | D-pad |
+| LB or LT / RB or RT | L / R |
+| Start / Back (View) | Start / Select |
+| Right stick | Moves a stylus cursor on the bottom screen |
+| Right stick click (R3) | Touch at the cursor |
+| Left stick click (L3) | Microphone ("blow") |
+
+Set the environment variable `BIS_PAD_LAYOUT=label` to map by the printed
+labels instead (Xbox: A = A, B = B, X = X, Y = Y).
+
+## 5. Headless test runs
+
+`port\recomp\runtime\run_boot.bat` runs without a window and writes PNG frames.
+`BIS_INPUT` scripts inputs by frame, for example:
+
+```bat
+set BIS_INPUT=300:start,420:a,600:touch@128/96,700:mic
+```
+
+`touch@X/Y` touches bottom-screen pixel X/Y and `mic` blows into the
+microphone, each for 6 frames.

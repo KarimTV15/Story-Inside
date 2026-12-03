@@ -1,7 +1,9 @@
 add_executable(bisr_tests
     test_main.cpp
     test_crc16.cpp
-    test_nds_header.cpp)
+    test_nds_header.cpp
+    test_hash.cpp
+    test_supported.cpp)
 target_link_libraries(bisr_tests PRIVATE bisr_rom)
 bisr_set_warnings(bisr_tests)
 

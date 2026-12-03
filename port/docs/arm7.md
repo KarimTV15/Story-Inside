@@ -17,9 +17,10 @@ PXI-Interrupt-Handler des Spiels verteilt die Antworten an die registrierten Cal
 |---|---|---|---|
 | 11 | Karte (`CARDi_Request`) | INIT, IDENTIFY, Spielstand lesen/schreiben | SIMULIERT |
 | 5 | Uhr (RTC) | Datum/Zeit lesen mit **fester Zeit** (Fr, 09.10.2009, 12:00) | SIMULIERT |
-| 6 | Touch (TP) | Befehle bestätigen, Messung = „kein Stylus“ | SIMULIERT |
+| 6 | Touch (TP) | BISR: Auto-Abtastung mit Maus-/Controller-Daten (1 Messung pro Frame), Firmware-Kalibrierung; `runtime/arm7_spi.c` | SIMULIERT |
 | 7 | Sound (SND) | Befehlslisten als erledigt gemeldet (`finishCommandTag`), kein Ton | SIMULIERT |
-| 8, 9 | Power, Mikrofon | noch nicht gesehen | – |
+| 8 | Power (PM) | BISR: PMIC-Register lesen/schreiben (Mikrofon-Verstärker, Hintergrundlicht), Hilfsbefehle, Sync, Schlafmodus (sofort wach); `runtime/arm7_spi.c`. Im Spiel noch nicht gesehen | SIMULIERT |
+| 9 | Mikrofon (MIC) | BISR: Einzel- und Auto-Abtastung, Stille bzw. Rauschen beim Pusten (Taste M / L3); `runtime/arm7_spi.c`. Im Spiel noch nicht gesehen | SIMULIERT |
 
 ### Kanal 11: Karte
 

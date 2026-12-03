@@ -5,37 +5,61 @@ _Last updated: 2026-12-03_
 ## Repository
 
 - Official repository: https://github.com/KarimTV15/Story-Inside
-  (SSH: `git@github.com:KarimTV15/Story-Inside.git`)
-- `origin` currently uses HTTPS in the cloud development container (SSH is not
-  available there). Either URL points at the same repository.
-- Base commit: `5016906` "Initial commit" on `main` (preserved, untouched).
-- Current development branch: `claude/vigilant-bardeen-05jbjx`
-  (the planned `develop` branch has not been created yet).
+  (SSH `git@github.com:KarimTV15/Story-Inside.git`; the cloud dev container
+  uses HTTPS for the same repository).
+- Branches:
+  - `main`: initial commit only (`5016906`). Untouched; no release merged yet.
+  - `develop`: active development (created from `claude/vigilant-bardeen-05jbjx` @ `f8f2d03`).
+  - `claude/vigilant-bardeen-05jbjx`: earlier foundation work (`f8f2d03`), contained in `develop`.
+- License: GPL-3.0-only (required by the bis-recomp import; see THIRD_PARTY_NOTICES.md).
 
 ## Commit status
 
-| Status | Value |
+Exact hashes are in `git log origin/develop`; this file is updated in the same
+commit as the work it describes, so it cannot name its own hash.
+
+| Status | State |
 |--------|-------|
-| LOCAL COMMIT | none pending — local branch matches origin |
-| PUSHED | Yes. `4d10929` (foundation) and `7c4c35e` pushed 2026-12-03 to `claude/vigilant-bardeen-05jbjx`, plus this state update. |
-| CI VERIFIED | Yes for `5f5b76f`: [run 47164421620](https://github.com/KarimTV15/Story-Inside/actions/runs/47164421620) passed on Windows, Linux, macOS and the prohibited-data check. |
-| RELEASED | none |
+| LOCAL COMMIT | None pending at the time of writing. |
+| PUSHED | `develop` up to and including this commit. |
+| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061 passed: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| RELEASED | None. |
 
-## Build status
+## What works, and how it is verified
 
-- Linux (GCC 13, Ninja, `-Werror`): builds; 11/11 unit tests pass (local).
-- Windows (MSVC), macOS (AppleClang), Linux: build + unit tests pass in GitHub Actions.
+| Item | Verified how |
+|---|---|
+| Upstream game build (Windows, own ROM): boot, title, file select, opening scene, field, sound | Upstream's own play testing. **Not reproduced by BISR**: no ROM in the dev environment. |
+| Runtime compiles and links on Windows (MinGW + SDL3, MSVC for tests), Linux, macOS | CI, with ROM-free stubs |
+| Scheduler on Windows fibers and POSIX ucontext | Upstream scheduler tests, CI on all 3 OSes |
+| Touch screen: calibration + auto-sampling | Unit tests modelled on the NitroSDK protocol; **untested in game** |
+| Microphone protocol | Unit tests; **untested in game** |
+| Power management (PM) channel | Unit tests; **untested in game** |
+| Controller mapping | Unit tests; SDL3 frontend links; **untested with a real controller** |
+| `bisr-rominfo` (header, SHA-1, CRC32, verdict for CLJP rev 0) | Unit tests (FIPS/CRC test vectors), synthetic ROM |
 
 ## Gameplay milestone
 
-None. Nothing is playable. Current work is project foundation only.
+Unchanged from upstream: opening scene and field. BISR has not yet run the
+game. The next step needs the ROM owner: build on Windows per
+`docs/ROM_AND_WINDOWS_BUILD.md`, play, and report how far it gets.
 
-## Outstanding items
+## Supported ROM
 
-- Choose a project license (no LICENSE file yet).
-- Decide whether to create `develop` from this branch and merge to `main`.
-- Identify reference projects (e.g. an existing bis-recomp effort) and record
-  their exact URLs and commits in `references/REFERENCES.md`.
-- Confirm the supported ROM revision (game code + version) using
-  `bisr-rominfo` on a legally owned dump.
-- Next code milestone: ROM filesystem (FNT/FAT) and overlay table parsing.
+Europe `CLJP` revision 0, 134217728 bytes, SHA-1
+`5F35BFBF79A0947740795DD770D99E8EEA3AC85E`. Identify locally with
+`bisr-rominfo <rom>` or `Get-FileHash -Algorithm SHA1 <rom>`.
+
+## Outstanding
+
+- **Play test on Windows with the real ROM** (owner): verify touch, mic,
+  controller; find what breaks in battles, saving and progression.
+- Battles: not verified upstream or here. No static evidence of a specific
+  blocker yet; needs the play test or headless runs with a ROM.
+- In-game save/load: the backend (`--save`, 8 KiB EEPROM model) exists
+  upstream; not verified in game.
+- Sound: upstream notes missing vibrato/portamento and crackling.
+- Linux/macOS game build: the runtime builds there, but `setup_game.py` and
+  the `.bat` scripts are Windows-only.
+- Untranslated instructions: upstream reports ~0.4 % of functions not fully
+  recompiled; the list can only be produced with the ROM.

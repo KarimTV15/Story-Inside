@@ -11,3 +11,11 @@
 - Unit tests must use synthetic fixtures; ROM-dependent tests must not run in CI.
 - After each meaningful milestone: build, test, commit, push, update PROJECT_STATE.md.
 - In PROJECT_STATE.md always distinguish LOCAL COMMIT / PUSHED / CI VERIFIED / RELEASED.
+- Branches: `develop` for ongoing work; merge to `main` only for a verified release milestone.
+- `port/` is derived from DenisTRW/bis-recomp (GPL-3.0-only). Keep upstream
+  attribution; note BISR changes in comments ("BISR:") and CHANGELOG.md.
+- New runtime source files must be added to all three build paths:
+  `port/recomp/runtime/run_pc.bat`, `run_boot.bat` and `port/recomp/setup_game.py`
+  (and `cmake/port.cmake`).
+- Never claim a game feature works unless it was run with the real ROM; say
+  "unit-tested" or "untested in game" otherwise.
