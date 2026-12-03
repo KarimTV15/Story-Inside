@@ -1,19 +1,49 @@
 # Reference repositories
 
-External projects are cloned into `references/<name>/` for study only.
-Those clones are **git-ignored** (`references/*/`) and are never pushed to
-Story-Inside. Never change their `origin` remotes and never push to them.
+Reference projects are cloned into `references/<name>/` for study. Those clones
+are **git-ignored** (`references/*/`) and never pushed to Story-Inside. Never
+change their remotes and never push to them.
 
-If code from a reference is ever incorporated into BISR, record the exact
-source file, commit and license here and in `THIRD_PARTY_NOTICES.md`.
+Inspected on 2026-12-03.
 
-| Name | URL | Commit | License | Purpose | Incorporated code? |
-|------|-----|--------|---------|---------|--------------------|
-| _none cloned yet_ | | | | | |
+| Name | URL | Commit | License | Target | Used in BISR? |
+|------|-----|--------|---------|--------|---------------|
+| bis-recomp | https://github.com/DenisTRW/bis-recomp | `ac5c1da6fec3ebfc24e769d1950a5f1139cbee54` | GPL-3.0 (v3 only: no "or later" grant) | EUR `CLJP` rev 0 | **Yes**: snapshot imported into `port/` (see below) |
+| mlbis-decomp | https://github.com/weaversworkshop/mlbis-decomp | `2125f575ff998d89a072ed3dd7d9ee95a5f80ce5` | CC0-1.0 | ARM9 main addresses match EUR `CLJP` (checked: `TP_Init` 0x0203f25c, `TPi_TpCallback` 0x0203efdc, `MIC_Init` 0x0203fac4, `startTouchSampling` 0x0201e380) | Symbol names/addresses consulted only |
+| bowsers-inside-story-decomp | https://github.com/istornz/bowsers-inside-story-decomp | `c161ec5009545a66ef797679ed21867a750f82b6` | CC0-1.0 | USA `CLJE` | Not used (different region) |
 
-To add one:
+## bis-recomp import
+
+`port/` is `git archive` of bis-recomp at the commit above, committed unmodified
+in Story-Inside commit `6b02157` (except: `docs/logo.png` omitted because it
+reproduces Nintendo trademark artwork). All later changes under `port/` are
+BISR modifications and are listed in `CHANGELOG.md` and the git history.
+
+Upstream dependencies (not committed; see `port/THIRD_PARTY_NOTICES.md`):
+dsd (MIT), Ninja (Apache-2.0), w64devkit/GCC (Unlicense + GPL-3.0 w/ runtime
+exception), SDL 3 (zlib), Python (PSF).
+
+## mlbis-decomp dependencies (not used by BISR)
+
+Git submodules `lib/NitroSDK` (ntrtwl/NitroSDK @ `9eec6c9`), `lib/NitroSystem`
+(@ `21c8fd0`), `lib/mw-libraries` (@ `f0f7b14`); proprietary Metrowerks
+`mwccarm` + `license.dat`; objdiff; dsd built from a pinned commit.
+
+NitroSDK was read **only** to learn the ARM7<->ARM9 PXI message formats
+(touch panel, microphone) needed for interoperability. No NitroSDK code is
+copied into BISR; its licensing status is unclear, so it must never be
+incorporated.
+
+## bowsers-inside-story-decomp dependencies (not used)
+
+dsd, objdiff, Metrowerks `mwccarm` via wibo, Docker.
+
+## Adding a reference
 
 ```bash
 git clone <url> references/<name>
-git -C references/<name> rev-parse HEAD   # record this hash above
+```
+
+```bash
+git -C references/<name> rev-parse HEAD
 ```
