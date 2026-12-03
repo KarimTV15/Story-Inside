@@ -103,7 +103,10 @@ Then:
    port\recomp\runtime\run_pc.bat
    ```
 
-   Add `--save port\saves\bis.sav` to keep your save file between runs.
+   Your save file is kept automatically in `port\saves\bis.sav` (the
+   in-game save is written there within ~2 seconds and when you close the
+   window). Use `--save <file>` for another location or `--no-save` to start
+   without one. Back the file up before testing new builds.
 
 Logs go to the console. Please report which scene you reached and any
 "Stopped:" message shown in the window title.

@@ -9,4 +9,5 @@ uint32_t arm7_recv_pop(void);        /* ARM9 liest 0x04100000 */
 /* Spielstand: Datei (optional) für den 8-KB-Spielstandspeicher der Karte.
  * Ohne Datei verhält sich der Speicher wie ein leerer Baustein (0xFF). */
 void arm7_set_save_path(const char *path);
+const char *arm7_get_save_path(void);   /* BISR: NULL = kein Spielstand-Datei */
 void arm7_flush_save(void);

@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061 passed: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364. Both passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## What works, and how it is verified
@@ -35,6 +35,7 @@ commit as the work it describes, so it cannot name its own hash.
 | Touch screen: calibration + auto-sampling | Unit tests modelled on the NitroSDK protocol; **untested in game** |
 | Microphone protocol | Unit tests; **untested in game** |
 | Power management (PM) channel | Unit tests; **untested in game** |
+| Save file: write, verify, flush, reload in a new process | Unit test through the ARM7 card protocol; default save path checked with the ROM-free binary; **in-game save/load untested** |
 | Controller mapping | Unit tests; SDL3 frontend links; **untested with a real controller** |
 | `bisr-rominfo` (header, SHA-1, CRC32, verdict for CLJP rev 0) | Unit tests (FIPS/CRC test vectors), synthetic ROM |
 
@@ -56,8 +57,9 @@ Europe `CLJP` revision 0, 134217728 bytes, SHA-1
   controller; find what breaks in battles, saving and progression.
 - Battles: not verified upstream or here. No static evidence of a specific
   blocker yet; needs the play test or headless runs with a ROM.
-- In-game save/load: the backend (`--save`, 8 KiB EEPROM model) exists
-  upstream; not verified in game.
+- In-game save/load: the 8 KiB backup model is unit-tested and the windowed
+  build now always keeps a save file; saving from the game menu is not yet
+  verified with the ROM.
 - Sound: upstream notes missing vibrato/portamento and crackling.
 - Linux/macOS game build: the runtime builds there, but `setup_game.py` and
   the `.bat` scripts are Windows-only.

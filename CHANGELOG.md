@@ -13,6 +13,12 @@
 - `bisr-rominfo` reports SHA-1, CRC32 and whether the dump is the supported
   Europe CLJP revision 0.
 - CMake targets and CI for runtime unit tests and ROM-free link checks.
+- Power management (PXI channel 8): PMIC register model; the mic scenes'
+  `PM_SetAmp`/`PM_SetAmpGain` calls no longer wait forever.
+- Save file by default: the windowed game saves to `port/saves/bis.sav` even
+  when started without `--save` (BISLauncher and `run_pc.bat` did not pass it,
+  so progress was lost on exit). `--no-save` disables it.
+- Save round-trip test through the ARM7 card protocol.
 
 ### Changed
 - Project license: GPL-3.0-only (required by the bis-recomp import).

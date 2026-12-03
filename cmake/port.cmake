@@ -70,3 +70,8 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
         endif()
     endif()
 endif()
+
+# ---- Save-file round trip through the ARM7 card replacement (no ROM)
+add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c)
+bisr_port_c_options(bis_test_save)
+add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})

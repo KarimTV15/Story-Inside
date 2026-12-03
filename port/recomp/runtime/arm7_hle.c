@@ -77,6 +77,7 @@ static const char *backup_path;
 static int backup_dirty;
 
 void arm7_set_save_path(const char *path) { backup_path = path; }
+const char *arm7_get_save_path(void) { return backup_path; }
 
 static void backup_init(void) {
     if (backup_ready) return;

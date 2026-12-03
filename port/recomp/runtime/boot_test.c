@@ -1446,7 +1446,10 @@ static void boot_entry(CPU *c, void *arg) {
  *   --fullscreen          im Vollbild starten (wie BIS_FULLSCREEN=1)
  *   --filter sharp|smooth Pixelfilter (wie BIS_FILTER)
  *   --card-delay N        Karten-Timing (wie BIS_CARD_DELAY, 0 = altes Sofort-Verhalten)
- *   --save DATEI          Spielstand in dieser Datei laden/speichern (Ordner wird angelegt) */
+ *   --save DATEI          Spielstand in dieser Datei laden/speichern (Ordner wird angelegt)
+ *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
+ *                         standardmaessig nach <extract>/../../saves/bis.sav) */
+static int no_save;
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1477,6 +1480,7 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--fullscreen")) { set_option_env("BIS_FULLSCREEN", "1"); continue; }
         if (!strcmp(a, "--filter") && i + 1 < argc) { set_option_env("BIS_FILTER", argv[++i]); continue; }
         if (!strcmp(a, "--card-delay") && i + 1 < argc) { set_option_env("BIS_CARD_DELAY", argv[++i]); continue; }
+        if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
     }
@@ -1498,6 +1502,18 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *dir = argv[1];
+#ifdef PLATFORM_SDL
+    /* BISR: Spielstand immer sichern, auch wenn der Start ohne --save erfolgt
+     * (BISLauncher, run_pc.bat). Sonst ginge der Fortschritt beim Schliessen verloren. */
+    if (!no_save && !arm7_get_save_path()) {
+        static char default_save[1024];
+        snprintf(default_save, sizeof default_save, "%s/../../saves/bis.sav", dir);
+        make_parent_dir(default_save);
+        arm7_set_save_path(default_save);
+        printf("Spielstand: %s\n", default_save);
+    }
+#endif
+    if (no_save) arm7_set_save_path(NULL);
     frame_limit = argc > 2 ? strtoull(argv[2], NULL, 0) : 600;
     mem_budget = (argc > 3 ? strtoull(argv[3], NULL, 0) : 2000) * 1000000ull;
     ctx_addr = argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 16) : 0;
