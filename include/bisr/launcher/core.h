@@ -14,7 +14,9 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.0-preview";
+inline constexpr std::string_view kVersion = "0.2.1-preview";
+// bisr_build.json "format": 2 = the game program takes --rom (0.2.0 builds could not start).
+inline constexpr int kBuildFormat = 2;
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -95,7 +97,8 @@ private:
 };
 
 // The arguments for starting the game.
-std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& save_file, const Settings& s);
+std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& rom, const fs::path& save_file,
+                                           const Settings& s);
 
 // ---------------------------------------------------------------- tools
 struct ToolCheck {

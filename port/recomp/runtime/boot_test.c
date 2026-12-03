@@ -1458,6 +1458,7 @@ static void boot_entry(CPU *c, void *arg) {
  *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
  *                         standardmaessig nach <extract>/../../saves/bis.sav) */
 static int no_save;
+static const char *rom_override;   /* BISR: --rom, the player's ROM where it is (no copy needed) */
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1498,6 +1499,7 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
         if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
+        if (!strcmp(a, "--rom") && i + 1 < argc) { rom_override = argv[++i]; continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
     }
@@ -1516,7 +1518,7 @@ int main(int argc, char **argv) {
     profile_calls = getenv("BIS_NOPROFILE") == NULL;
 #endif
     if (argc < 2) {
-        fprintf(stderr, "Aufruf: %s <extract/eur> [frames] [budget_mio]\n", argv[0]);
+        fprintf(stderr, "Aufruf: %s <extract/eur> [--rom <rom.nds>] [frames] [budget_mio]\n", argv[0]);
         return 2;
     }
     const char *dir = argv[1];
@@ -1574,9 +1576,17 @@ int main(int argc, char **argv) {
 
     /* Was die Firmware vor dem Spielstart macht: ROM-Header nach 0x027FFE00,
      * Chip-ID der Karte, Boot-Typ "normales Modul" */
+    /* BISR: the game reads its data files from the cartridge while it runs, so the ROM is
+     * needed at run time. --rom (or BIS_ROM) names it; otherwise upstream's orig/baserom.nds.
+     * Exit code 4 (not 2, which means "wrong arguments") so a launcher can say what is wrong. */
     char rom_path[1024];
-    snprintf(rom_path, sizeof rom_path, "%s/../../orig/baserom.nds", dir);
-    if (!card_load_rom(rom_path)) return 2;
+    if (!rom_override) rom_override = getenv("BIS_ROM");
+    if (rom_override) snprintf(rom_path, sizeof rom_path, "%s", rom_override);
+    else snprintf(rom_path, sizeof rom_path, "%s/../../orig/baserom.nds", dir);
+    if (!card_load_rom(rom_path)) {
+        fprintf(stderr, "BISR: cannot read the ROM %s (pass it with --rom <file.nds>)\n", rom_path);
+        return 4;
+    }
     for (uint32_t i = 0; i < 0x170; i++) wr8(0x027ffe00u + i, card_rom()[i]);
     wr32(0x027ff800u, card_chip_id());
     wr32(0x027ffc00u, card_chip_id());

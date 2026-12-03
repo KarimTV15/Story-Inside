@@ -35,14 +35,14 @@ commit as the work it describes, so it cannot name its own hash.
 | ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
 | Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
 | Bundled toolchain works | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
-| ROM extraction tested | **No** (needs the ROM) |
-| Native code generation tested | **No** (needs the ROM) |
-| Native compilation tested | Only the ROM-free runtime part (CI). Generated game code: **no** |
-| Game boot tested | **No** - not by BISR |
+| ROM extraction tested | Yes, by the owner on Windows (alternate EU dump, see below) |
+| Native code generation tested | Yes, by the owner on Windows: recomp + 135 compile units, no errors |
+| Native compilation tested | Yes, by the owner on Windows (bundled GCC); ROM-free part also in CI |
+| Game boot tested | **Failed in 0.2.0** (exit 2, ROM not found at run time); fix in 0.2.1 not yet run |
 | Gameplay tested | **No** |
 | EU compatibility tested | **No** (profile from upstream, upstream reports boot to field) |
 | Alternate EU dumps (different SHA-1, same CLJP rev 0 header and size) | Implemented: shown as ALTERNATE DUMP; build compares all 144 code-module hashes via `dsd init` against `port/config/eur` (exit 5 on mismatch); encrypted secure area needs the player's ARM7 BIOS (exit 4). Logic unit-tested with synthetic data and a stand-in for dsd; **not yet run with a real dump**: that `dsd init` 0.12.1 reproduces the config's hashes for the reference dump is an assumption until the owner's build shows it |
-| Owner's ROM (SHA-1 `043B00A6...`, CLJP rev 0, 134217728 bytes) | Cause of the mismatch not yet known (no ROM here). Run `bisr-rominfo` or BISR.exe: the "Secure area" and "Padding" lines show which kind of dump it is; then BUILD GAME runs the module check |
+| Owner's ROM (SHA-1 `043B00A6...`, CLJP rev 0, 134217728 bytes) | Run by the owner on Windows with BISR 0.2.0 (2026-12-03): secure area decrypted, padding 0xFF; **dsd extract OK, all 144 code modules match the supported version, dis + recomp + compile (135 units) + link OK** (64 s). The game then exited at once with code 2: it could not find the ROM at run time (`orig/baserom.nds`). Fixed in 0.2.1 (`--rom`); **the fixed version has not been run yet** |
 | USA compatibility tested | **No**: recognised only, no recompiler profile |
 | Artifact | `BISR-Windows-x64.zip` (99.7 MiB, 5794 files) in artifact `BISR-Windows-x64` of each *Windows package* CI run; first: run 47189483398, https://github.com/KarimTV15/Story-Inside/actions/runs/47189483398 (that run failed overall only on the macOS job) |
 

@@ -27,12 +27,12 @@ std::string read(const fs::path& p) {
 const std::string kSha = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E";
 
 // A finished build as setup_game.py leaves it (synthetic files, no game content).
-fs::path make_build(const char* name, const std::string& tag) {
+fs::path make_build(const char* name, const std::string& tag, int format = kBuildFormat) {
     auto w = fresh_dir(name);
     write(w / "build/pc/bis_pc.exe", "not a real program");
     write(w / "build/pc/SDL3.dll", "x");
     write(w / "extract/eur/arm9/arm9.bin", "x");
-    write(w / "bisr_build.json", "{\n  \"format\": 1,\n  \"bisr\": \"" + tag + "\",\n  \"rom_sha1\": \"" + kSha +
+    write(w / "bisr_build.json", "{\n  \"format\": " + std::to_string(format) + ",\n  \"bisr\": \"" + tag + "\",\n  \"rom_sha1\": \"" + kSha +
                                      "\",\n  \"exe\": \"build/pc/bis_pc.exe\",\n  \"exe_sha256\": \"" +
                                      file_sha256(w / "build/pc/bis_pc.exe") + "\",\n  \"seconds\": 95\n}\n");
     return w;
@@ -88,6 +88,13 @@ TEST_CASE("launcher: build cache states") {
     fs::remove(old / "extract/eur/arm9/arm9.bin");
     CHECK(check_build(old, kSha, true).status == BuildStatus::Damaged);
     fs::remove_all(old);
+
+    // 0.2.0 builds (format 1) cannot start the game: they must be rebuilt, not played
+    auto v1 = make_build("bisr_test_build_v1", "0.2.0-preview", 1);
+    auto c1 = check_build(v1, kSha, true);
+    CHECK(c1.status == BuildStatus::Incomplete);
+    CHECK(c1.detail.find("BUILD GAME") != std::string::npos);
+    fs::remove_all(v1);
 }
 
 TEST_CASE("launcher: setup_game.py output lines") {
@@ -123,9 +130,11 @@ TEST_CASE("launcher: settings round trip and game arguments") {
     CHECK(a.back() == "--fullscreen");
     BuildCheck b;
     b.extract = "/w/extract/eur";
-    auto pa = play_command_args(b, "/d/bis.sav", t);
+    auto pa = play_command_args(b, "/r/My ROM.nds", "/d/bis.sav", t);
     CHECK(pa[0] == path_utf8(b.extract));
-    CHECK(pa[1] == "--save");
+    CHECK(pa[1] == "--rom");
+    CHECK(pa[2] == path_utf8(fs::path("/r/My ROM.nds")));
+    CHECK(pa[3] == "--save");
 }
 
 TEST_CASE("launcher: toolchain check with manifest") {

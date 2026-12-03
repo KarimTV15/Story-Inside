@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed (develop) - game did not start from BISR.exe (0.2.1-preview)
+- The game program reads its data files from the ROM while it runs and looked
+  only for `<build>/orig/baserom.nds`, which the BISR build never creates, so it
+  exited at once with code 2. The runtime now takes `--rom <file>` (or `BIS_ROM`),
+  the launcher passes the selected ROM, and a ROM that cannot be read gives exit
+  code 4 with a message instead of 2 (= wrong arguments).
+- Builds made by 0.2.0 (`bisr_build.json` format 1) are reported as needing
+  BUILD GAME again instead of being offered for PLAY.
+- After a failed start the launcher log shows the last lines of `game.log`.
+
 ### Added (develop) - alternate European dumps
 - A CLJP revision 0, full-size ROM with a different SHA-1 is now shown as
   ALTERNATE DUMP - CODE CHECKED DURING BUILD instead of being rejected. It is not

@@ -644,8 +644,13 @@ void play() {
         set_status(g.build_state.detail);
         return;
     }
-    const auto save = g.paths.save_file(g.rom->id.profile->id);
     std::error_code ec;
+    if (!fs::exists(g.rom_path, ec)) {
+        // BISR: the game reads its data from the ROM while it runs
+        set_status("The ROM file is no longer at " + path_utf8(g.rom_path) + ". Select it again.");
+        return;
+    }
+    const auto save = g.paths.save_file(g.rom->id.profile->id);
     fs::create_directories(save.parent_path(), ec);
     const auto backup = backup_save(save, stamp());
     fs::create_directories(g.paths.logs(), ec);
@@ -653,7 +658,7 @@ void play() {
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE out = CreateFileW(log_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, &sa,
                              g.game_running_since_reset ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    const auto args = play_command_args(g.build_state, save, g.settings);
+    const auto args = play_command_args(g.build_state, g.rom_path, save, g.settings);
     // Soft reset in the game: it exits with 75 and BISR starts it again (see on_game_done).
     const std::wstring env = std::wstring(L"BISR_RESTART_EXIT=1") + L'\0';
     HANDLE proc = start_process(g.build_state.exe, args, g.build_state.exe.parent_path(), out, nullptr, env);
@@ -690,12 +695,26 @@ void on_game_done(DWORD code) {
     if (code == 0) {
         set_status("Game closed. Your progress is saved.");
     } else if (code == 2) {
-        set_status("The game could not find its extracted data. Click Rebuild game.");
+        set_status("The game program did not accept its start options (exit code 2). Click REBUILD GAME; "
+                   "if it happens again, please report logs\\game.log.");
+    } else if (code == 3) {
+        set_status("The game window could not be opened (exit code 3). See logs\\game.log.");
+    } else if (code == 4) {
+        set_status("The game could not read the ROM file (exit code 4). Select the ROM again and click PLAY.");
     } else {
         set_status("The game stopped with code " + std::to_string(code) +
                    ". Please report logs\\game.log (it contains no game data).");
     }
     log_line("Game ended with code " + std::to_string(code));
+    if (code != 0) {
+        // BISR: show the end of the game's own output, so the cause is visible without opening files
+        const std::string text = read_text(g.paths.logs() / "game.log");
+        std::size_t start = text.size();
+        for (int lines = 0; start > 0 && lines < 15; --start) {
+            if (text[start - 1] == '\n') ++lines;
+        }
+        if (!text.empty()) log_line("Last lines of logs\\game.log:\n" + text.substr(start));
+    }
 }
 
 // ---------------------------------------------------------------- settings window

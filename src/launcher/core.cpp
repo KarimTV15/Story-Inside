@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -142,6 +143,11 @@ BuildCheck check_build(const fs::path& work, std::string_view rom_sha1, bool ver
     if (verify_hash && upper(get("exe_sha256")) != file_sha256(r.exe)) {
         r.status = BuildStatus::Damaged;
         r.detail = "The game program was changed or damaged. Build again.";
+        return r;
+    }
+    if (std::atoi(get("format").c_str()) < kBuildFormat) {
+        r.status = BuildStatus::Incomplete;
+        r.detail = "Made by an older BISR whose game program could not start. Click BUILD GAME again.";
         return r;
     }
     if (get("bisr") != kVersion) {
@@ -303,8 +309,9 @@ std::vector<std::string> Settings::game_args() const {
     return a;
 }
 
-std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& save_file, const Settings& s) {
-    std::vector<std::string> a{path_utf8(build.extract), "--save", path_utf8(save_file)};
+std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& rom, const fs::path& save_file,
+                                           const Settings& s) {
+    std::vector<std::string> a{path_utf8(build.extract), "--rom", path_utf8(rom), "--save", path_utf8(save_file)};
     for (auto& x : s.game_args()) a.push_back(std::move(x));
     return a;
 }

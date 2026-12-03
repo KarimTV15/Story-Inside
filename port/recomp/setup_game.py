@@ -254,7 +254,7 @@ def main():
     if not exe.exists() or exe.stat().st_size == 0 or not (out / "SDL3.dll").exists():
         fail("the linker did not produce build/pc/bis_pc.exe")
     info_path.write_text(json.dumps({
-        "format": 1, "bisr": a.tag, "profile": "eur", "rom_sha1": rom_sha1,
+        "format": 2, "bisr": a.tag,   # BISR: 2 = the program takes --rom <file> (needed to start) "profile": "eur", "rom_sha1": rom_sha1,
         "exe": "build/pc/bis_pc.exe", "exe_sha256": sha1_of(exe, "sha256").lower(),
         "extract": "extract/eur", "verification": verification, "seconds": round(time.time() - t0),
     }, indent=2) + "\n")
