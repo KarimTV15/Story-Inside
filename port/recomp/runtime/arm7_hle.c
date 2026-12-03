@@ -77,6 +77,7 @@ static const char *backup_path;
 static int backup_dirty;
 
 void arm7_set_save_path(const char *path) { backup_path = path; }
+const char *arm7_get_save_path(void) { return backup_path; }
 
 static void backup_init(void) {
     if (backup_ready) return;
@@ -206,6 +207,8 @@ static void rtc_command(uint32_t data) {
 /* BISR: Touch und Mikrofon sind nach arm7_spi.c umgezogen (Auto-Abtastung mit
  * Mausdaten, Kalibrierung, Mikrofon-Protokoll). */
 #define TAG_TP  6
+#define TAG_PM  8
+#define TAG_OS  12
 #define TAG_MIC 9
 
 /* ---------------------------------------------------------------- Kanal 7: Sound */
@@ -263,6 +266,20 @@ void arm7_pxi_send(uint32_t word) {
         break;
     case TAG_MIC:
         arm7_spi_mic_command(data);
+        break;
+    case TAG_PM:
+        arm7_spi_pm_command(data);   /* BISR */
+        break;
+    case TAG_OS:
+        /* BISR: OS_ResetSystem sendet Befehl 0x10 und wartet dann endlos auf den ARM7,
+         * der den DS von der Karte neu startet. Wir starten das Programm neu. */
+        if (((data >> 8) & 0x7f) == 0x10) {
+            HLE(SIMULIERT, "ARM7 OS: Soft-Reset (Programm startet neu)");
+            platform_inhibit_irq--;
+            platform_request_reset();   /* kehrt nicht zurück */
+        } else {
+            HLE(FEHLT, "ARM7 OS: unbekannter Befehl");
+        }
         break;
     case TAG_SND:
         snd_command(data);

@@ -1,8 +1,12 @@
 add_executable(bisr_tests
     test_main.cpp
     test_crc16.cpp
-    test_nds_header.cpp)
-target_link_libraries(bisr_tests PRIVATE bisr_rom)
+    test_nds_header.cpp
+    test_hash.cpp
+    test_supported.cpp
+    test_profiles.cpp
+    test_launcher_core.cpp)
+target_link_libraries(bisr_tests PRIVATE bisr_rom bisr_launcher_core)
 bisr_set_warnings(bisr_tests)
 
 # Unit tests use synthetic fixtures only. They never need a ROM.

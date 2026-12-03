@@ -10,6 +10,9 @@ void hle_hit(HleCat cat, const char *what);
 /* Beendet den Lauf aus jedem Thread heraus (Bericht folgt). Kehrt nicht zurück. */
 void platform_stop(const char *why);
 
+/* BISR: Soft-Reset des Spiels (OS_ResetSystem): Lauf beenden und neu starten. Kehrt nicht zurück. */
+void platform_request_reset(void);
+
 /* Kein Thread ist bereit: Zeit vergeht bis zum nächsten Interrupt (ein Frame). */
 void platform_idle(CPU *c);
 

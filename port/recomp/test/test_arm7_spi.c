@@ -250,6 +250,43 @@ static void test_mic_single_and_errors(void) {
     CHECK((reply_data(3) & 0xff) == 1);
 }
 
+static void test_pm(void) {
+    puts("10. Power: Mikrofon-Verstaerker an/aus und Register lesen (PM_SetAmp, PM_SetAmpGain)");
+    reset();
+    /* PMi_WriteRegister(2, 1): START + REG_WRITE + register, then END + value */
+    arm7_spi_pm_command(START | IDX(0) | 0x64u << 8 | 2);
+    CHECK(fifo_n == 0);
+    arm7_spi_pm_command(END | IDX(1) | 1);
+    CHECK(fifo_n == 1 && reply_tag(0) == 8 && reply_data(0) == (END | 0x8000u | 0x64u << 8));
+    CHECK(arm7_spi_pm_register(2) == 1);
+    arm7_spi_pm_command(START | IDX(0) | 0x64u << 8 | 3);    /* gain */
+    arm7_spi_pm_command(END | IDX(1) | 2);
+    CHECK(arm7_spi_pm_register(3) == 2 && (reply_data(1) & 0xff) == 0);
+
+    /* PMi_ReadRegister(0): reply carries REG0VALUE and the value */
+    arm7_spi_pm_command(START | END | 0x65u << 8 | 0);
+    CHECK(((reply_data(2) >> 8) & 0x7f) == 0x70 && (reply_data(2) & 0xff) == 0x0d);
+    arm7_spi_pm_command(START | END | 0x65u << 8 | 4);
+    CHECK(((reply_data(3) >> 8) & 0x7f) == 0x74);
+
+    /* invalid register, sync, sleep (woken at once), utility, blink, unknown */
+    arm7_spi_pm_command(START | END | 0x65u << 8 | 9);
+    CHECK((reply_data(4) & 0xff) == 2);
+    arm7_spi_pm_command(START | END | 0x60u << 8);
+    CHECK(((reply_data(5) >> 8) & 0x7f) == 0x60);
+    arm7_spi_pm_command(START | 0x61u << 8 | 1);
+    arm7_spi_pm_command(END | IDX(1) | 0);
+    CHECK(((reply_data(6) >> 8) & 0x7f) == 0x62);
+    arm7_spi_pm_command(START | 0x63u << 8 | 0);
+    arm7_spi_pm_command(END | IDX(1) | 5);
+    CHECK(((reply_data(7) >> 8) & 0x7f) == 0x63 && (reply_data(7) & 0xff) == 0);
+    arm7_spi_pm_command(START | END | 0x66u << 8 | 3);
+    arm7_spi_pm_command(START | END | 0x67u << 8);
+    CHECK((reply_data(9) & 0xff) == 3);
+    arm7_spi_pm_command(START | END | 0x6fu << 8);
+    CHECK((reply_data(10) & 0xff) == 1);
+}
+
 static void test_input_clamp(void) {
     puts("9. Eingabe wird auf den Bildschirm begrenzt");
     reset();
@@ -268,6 +305,7 @@ int main(void) {
     test_mic_oneshot_12bit();
     test_mic_single_and_errors();
     test_input_clamp();
+    test_pm();
     if (failures) { printf("FEHLER: %d Pruefung(en) fehlgeschlagen\n", failures); return 1; }
     puts("OK – alle ARM7-SPI-Tests bestanden");
     return 0;

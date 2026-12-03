@@ -29,6 +29,13 @@
  *   (8/12 bit, signed/unsigned, loop/one-shot with BUFFER_FULL), stop and
  *   adjust are answered. Samples are silence, or loud noise while the host
  *   reports mic_active (a key or button: "blow").
+ *
+ * Power management (channel 8). The microphone overlays (81, 101, 125, 131)
+ *   call PM_SetAmp / PM_SetAmpGain, which write PMIC registers and wait for the
+ *   reply; main code uses backlight, utility, power-off and sleep calls.
+ *   Channel 8 had no handler either, so those calls would never return.
+ *   Now a 5-register PMIC model answers register reads/writes, utility
+ *   commands, sync, sleep (woken immediately) and LED blink requests.
  */
 #include <string.h>
 #include "platform.h"
@@ -38,6 +45,7 @@ void arm7_reply(uint32_t tag, uint32_t flag, uint32_t data);   /* arm7_hle.c */
 unsigned arm7_recv_count(void);                                 /* arm7_hle.c */
 
 #define TAG_TP  6
+#define TAG_PM  8
 #define TAG_MIC 9
 
 #define PXI_START 0x02000000u
@@ -50,6 +58,13 @@ enum {
     TP_CMD_SAMPLING = 0x00, TP_CMD_AUTO_ON = 0x01, TP_CMD_AUTO_OFF = 0x02,
     TP_CMD_SETUP_STABILITY = 0x03, TP_CMD_AUTO_SAMPLING = 0x10,
 };
+enum {
+    PM_CMD_SYNC = 0x60, PM_CMD_SLEEP_START = 0x61, PM_CMD_SLEEP_END = 0x62, PM_CMD_UTILITY = 0x63,
+    PM_CMD_REG_WRITE = 0x64, PM_CMD_REG_READ = 0x65, PM_CMD_SELF_BLINK = 0x66, PM_CMD_GET_BLINK = 0x67,
+    PM_CMD_REG0VALUE = 0x70,
+};
+#define PM_REGS 5
+
 enum {
     MIC_CMD_SAMPLING = 0x40, MIC_CMD_AUTO_ON = 0x41, MIC_CMD_AUTO_OFF = 0x42,
     MIC_CMD_AUTO_ADJUST = 0x43, MIC_CMD_BUFFER_FULL = 0x51,
@@ -76,13 +91,20 @@ typedef struct {
     uint16_t arg[8];
 } Packet;
 
-static Packet tp_pkt, mic_pkt;
+static Packet tp_pkt, mic_pkt, pm_pkt;
 
 static struct {
     int auto_on;
     unsigned frequency;     /* samples per frame (1..4) */
     unsigned index;
 } tp;
+
+/* PMIC registers (GBATEK "DS Power Management"):
+ * 0 control (bit0 sound amp, bit2/3 lower/upper backlight, bit6 power),
+ * 1 battery status (0 = okay), 2 mic amp enable, 3 mic amp gain,
+ * 4 backlight level (DS Lite). */
+static uint8_t pm_regs[PM_REGS];
+static uint32_t pm_blink;
 
 static struct {
     int auto_on;
@@ -121,6 +143,13 @@ void arm7_spi_reset(void) {
     memset(&host, 0, sizeof host);
     memset(&tp_pkt, 0, sizeof tp_pkt);
     memset(&mic_pkt, 0, sizeof mic_pkt);
+    memset(&pm_pkt, 0, sizeof pm_pkt);
+    pm_regs[0] = 0x0d;   /* amp on, both backlights on */
+    pm_regs[1] = 0x00;   /* battery okay */
+    pm_regs[2] = 0x00;   /* mic amp off */
+    pm_regs[3] = 0x00;   /* mic gain lowest */
+    pm_regs[4] = 0x03;   /* brightest */
+    pm_blink = 0;
     memset(&tp, 0, sizeof tp);
     memset(&mic, 0, sizeof mic);
     mic.rng = 0x2545f491u;
@@ -336,6 +365,59 @@ static void mic_vblank(void) {
         }
     }
     HLE(SIMULIERT, host.mic_active ? "ARM7 Mikrofon: Abtastung (Pusten)" : "ARM7 Mikrofon: Abtastung (Stille)");
+}
+
+/* ---------------------------------------------------------------- power management */
+
+uint8_t arm7_spi_pm_register(unsigned reg) { return reg < PM_REGS ? pm_regs[reg] : 0; }
+
+void arm7_spi_pm_command(uint32_t data) {
+    if (!packet_feed(&pm_pkt, data)) return;
+    uint32_t cmd = pm_pkt.cmd;
+    const uint16_t *a = pm_pkt.arg;
+    switch (cmd) {
+    case PM_CMD_SYNC:
+        HLE(SIMULIERT, "ARM7 Power: Synchronisation");
+        spi_reply(TAG_PM, cmd, RES_SUCCESS);
+        return;
+    case PM_CMD_SLEEP_START:
+        /* Lid closed: the real DS sleeps until the wake trigger. We wake at once. */
+        HLE(SIMULIERT, "ARM7 Power: Schlafmodus (sofort wieder aufgeweckt)");
+        spi_reply(TAG_PM, PM_CMD_SLEEP_END, RES_SUCCESS);
+        return;
+    case PM_CMD_UTILITY:
+        HLE(SIMULIERT, "ARM7 Power: Hilfsbefehl bestaetigt");
+        spi_reply(TAG_PM, cmd, RES_SUCCESS);
+        return;
+    case PM_CMD_REG_WRITE: {
+        unsigned reg = a[0] & 0xff;
+        if (reg >= PM_REGS) { spi_reply(TAG_PM, cmd, RES_INVALID_PARAMETER); return; }
+        pm_regs[reg] = (uint8_t)(a[1] & 0xff);
+        HLE(SIMULIERT, "ARM7 Power: PMIC-Register schreiben (z. B. Mikrofon-Verstaerker)");
+        spi_reply(TAG_PM, cmd, RES_SUCCESS);
+        return;
+    }
+    case PM_CMD_REG_READ: {
+        unsigned reg = a[0] & 0xff;
+        if (reg >= PM_REGS) { spi_reply(TAG_PM, cmd, RES_INVALID_PARAMETER); return; }
+        HLE(SIMULIERT, "ARM7 Power: PMIC-Register lesen");
+        spi_reply(TAG_PM, PM_CMD_REG0VALUE + reg, pm_regs[reg]);   /* value in the result byte */
+        return;
+    }
+    case PM_CMD_SELF_BLINK:
+        pm_blink = a[0] & 0xff;
+        HLE(SIMULIERT, "ARM7 Power: LED-Blinkmuster setzen");
+        spi_reply(TAG_PM, cmd, RES_SUCCESS);
+        return;
+    case PM_CMD_GET_BLINK:
+        HLE(SIMULIERT, "ARM7 Power: LED-Blinkmuster lesen");
+        spi_reply(TAG_PM, cmd, pm_blink);
+        return;
+    default:
+        HLE(FEHLT, "ARM7 Power: unbekannter Befehl");
+        spi_reply(TAG_PM, cmd, RES_INVALID_COMMAND);
+        return;
+    }
 }
 
 void arm7_spi_vblank(void) {

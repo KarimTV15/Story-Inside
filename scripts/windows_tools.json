@@ -1,0 +1,87 @@
+{
+  "comment": "Build tools bundled into BISR-Windows-x64.zip. Pinned versions from the projects' official download locations; every download is checked against sha256 before use. Hashes were recorded from the official files on 2026-12-03.",
+  "tools": [
+    {
+      "name": "dsd",
+      "version": "0.12.1",
+      "license": "MIT",
+      "url": "https://github.com/AetiasHax/ds-decomp/releases/download/v0.12.1/dsd-windows-x86_64.exe",
+      "sha256": "5917df26bffc05d4752276a2e0b1edd21bd6e920aabe1992be8a50efc9d10932",
+      "kind": "file",
+      "dest": "tools/dsd.exe"
+    },
+    {
+      "name": "Ninja",
+      "version": "1.13.2",
+      "license": "Apache-2.0",
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+      "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+      "kind": "zip",
+      "extract": {
+        "ninja.exe": "tools/ninja.exe"
+      }
+    },
+    {
+      "name": "w64devkit (GCC 16.2.0)",
+      "version": "2.11.0",
+      "license": "Unlicense; GCC/binutils GPL-3.0 (with GCC Runtime Library Exception), Mingw-w64 runtime",
+      "url": "https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe",
+      "sha256": "54c2bb9962e8a30c8270e34c5efc3d5fee579f53087fa7d435b95fbba2af7b2b",
+      "kind": "7z",
+      "extract": {
+        "w64devkit/": "tools/w64devkit/"
+      },
+      "skip": [
+        "w64devkit/share/",
+        "w64devkit/lib32/",
+        "w64devkit/bin/cmake.exe",
+        "w64devkit/bin/ctest.exe",
+        "w64devkit/bin/cpack.exe",
+        "w64devkit/bin/ccmake.exe",
+        "w64devkit/bin/dcmake.exe",
+        "w64devkit/bin/cmcldeps.exe",
+        "w64devkit/bin/gdb.exe",
+        "w64devkit/bin/gdbserver.exe",
+        "w64devkit/bin/gfortran.exe",
+        "w64devkit/bin/x86_64-w64-mingw32-gfortran.exe",
+        "w64devkit/libexec/gcc/x86_64-w64-mingw32/16.2.0/f951.exe",
+        "w64devkit/libexec/gcc/x86_64-w64-mingw32/16.2.0/cc1plus.exe"
+      ],
+      "comment": "Unchanged w64devkit files; unused parts (Vim, CMake, GDB, Fortran, C++ compiler proper, 32-bit libraries) are left out to keep the download small."
+    },
+    {
+      "name": "SDL 3 (MinGW development build)",
+      "version": "3.4.20",
+      "license": "Zlib",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-mingw.zip",
+      "sha256": "5d321d3d2d499cfabad3023921e4b56bbec03558060f4e195ce626d200126442",
+      "kind": "zip",
+      "extract": {
+        "SDL3-3.4.20/x86_64-w64-mingw32/": "tools/SDL3-3.4.20/x86_64-w64-mingw32/",
+        "SDL3-3.4.20/LICENSE.txt": "tools/SDL3-3.4.20/LICENSE.txt"
+      }
+    },
+    {
+      "name": "Python (Python Software Foundation NuGet package)",
+      "version": "3.12.10",
+      "license": "PSF-2.0",
+      "url": "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg",
+      "sha256": "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8",
+      "kind": "zip",
+      "extract": {
+        "tools/": "tools/python/"
+      },
+      "skip": [
+        "tools/Lib/test/",
+        "tools/Lib/idlelib/",
+        "tools/Lib/tkinter/",
+        "tools/Lib/turtledemo/",
+        "tools/Lib/ensurepip/",
+        "tools/Lib/site-packages/",
+        "tools/include/",
+        "tools/libs/",
+        "tools/Scripts/"
+      ]
+    }
+  ]
+}

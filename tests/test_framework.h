@@ -49,3 +49,13 @@ struct Registrar {
                       << " (" << +bisr_a_ << " vs " << +bisr_b_ << ")\n";                      \
         }                                                                                      \
     } while (0)
+
+// Like CHECK, but leaves the test case on failure (for pointers the rest of the case uses).
+#define REQUIRE(expr)                                                                          \
+    do {                                                                                       \
+        if (!(expr)) {                                                                         \
+            ++::bisr::test::failure_count();                                                   \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": REQUIRE failed: " #expr "\n";      \
+            return;                                                                            \
+        }                                                                                      \
+    } while (0)

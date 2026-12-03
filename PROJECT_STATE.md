@@ -5,37 +5,93 @@ _Last updated: 2026-12-03_
 ## Repository
 
 - Official repository: https://github.com/KarimTV15/Story-Inside
-  (SSH: `git@github.com:KarimTV15/Story-Inside.git`)
-- `origin` currently uses HTTPS in the cloud development container (SSH is not
-  available there). Either URL points at the same repository.
-- Base commit: `5016906` "Initial commit" on `main` (preserved, untouched).
-- Current development branch: `claude/vigilant-bardeen-05jbjx`
-  (the planned `develop` branch has not been created yet).
+  (SSH `git@github.com:KarimTV15/Story-Inside.git`; the cloud dev container
+  uses HTTPS for the same repository).
+- Branches:
+  - `main`: initial commit only (`5016906`). Untouched; no release merged yet.
+  - `develop`: active development (created from `claude/vigilant-bardeen-05jbjx` @ `f8f2d03`).
+  - `claude/vigilant-bardeen-05jbjx`: earlier foundation work (`f8f2d03`), contained in `develop`.
+- License: GPL-3.0-only (required by the bis-recomp import; see THIRD_PARTY_NOTICES.md).
 
 ## Commit status
 
-| Status | Value |
+Exact hashes are in `git log origin/develop`; this file is updated in the same
+commit as the work it describes, so it cannot name its own hash.
+
+| Status | State |
 |--------|-------|
-| LOCAL COMMIT | none pending — local branch matches origin |
-| PUSHED | Yes. `4d10929` (foundation) and `7c4c35e` pushed 2026-12-03 to `claude/vigilant-bardeen-05jbjx`, plus this state update. |
-| CI VERIFIED | Yes for `5f5b76f`: [run 47164421620](https://github.com/KarimTV15/Story-Inside/actions/runs/47164421620) passed on Windows, Linux, macOS and the prohibited-data check. |
-| RELEASED | none |
+| LOCAL COMMIT | None pending at the time of writing. |
+| PUSHED | `develop` up to and including this commit. |
+| CI VERIFIED | `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| RELEASED | None. |
 
-## Build status
+## Windows app status (BISR.exe)
 
-- Linux (GCC 13, Ninja, `-Werror`): builds; 11/11 unit tests pass (local).
-- Windows (MSVC), macOS (AppleClang), Linux: build + unit tests pass in GitHub Actions.
+| Step | Status |
+|---|---|
+| Launcher implemented | Yes: `src/launcher/` (`core.cpp` logic, `win32_main.cpp` window) |
+| Launcher built | Cross-compiled with MinGW (warnings as errors) in the dev container; CI job *Windows package* builds it on Windows - see CI row below |
+| Launcher window seen | Yes, on the CI Windows runner (run 47190295916): window, ROM panel (synthetic non-game file shown as UNKNOWN ROM with SHA-1/SHA-256), build stages, Build/Play disabled for an unsupported file |
+| ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
+| Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
+| Bundled toolchain works | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
+| ROM extraction tested | **No** (needs the ROM) |
+| Native code generation tested | **No** (needs the ROM) |
+| Native compilation tested | Only the ROM-free runtime part (CI). Generated game code: **no** |
+| Game boot tested | **No** - not by BISR |
+| Gameplay tested | **No** |
+| EU compatibility tested | **No** (profile from upstream, upstream reports boot to field) |
+| USA compatibility tested | **No**: recognised only, no recompiler profile |
+| Artifact | `BISR-Windows-x64.zip` (99.7 MiB, 5794 files) in artifact `BISR-Windows-x64` of each *Windows package* CI run; first: run 47189483398, https://github.com/KarimTV15/Story-Inside/actions/runs/47189483398 (that run failed overall only on the macOS job) |
+
+## What works, and how it is verified
+
+| Item | Verified how |
+|---|---|
+| Upstream game build (Windows, own ROM): boot, title, file select, opening scene, field, sound | Upstream's own play testing. **Not reproduced by BISR**: no ROM in the dev environment. |
+| Runtime compiles and links on Windows (MinGW + SDL3, MSVC for tests), Linux, macOS | CI, with ROM-free stubs |
+| Scheduler on Windows fibers and POSIX ucontext | Upstream scheduler tests, CI on all 3 OSes |
+| Touch screen: calibration + auto-sampling | Unit tests modelled on the NitroSDK protocol; **untested in game** |
+| Microphone protocol | Unit tests; **untested in game** |
+| Power management (PM) channel | Unit tests; **untested in game** |
+| Save file: write, verify, flush, reload in a new process | Unit test through the ARM7 card protocol; **in-game save/load untested** |
+| Save backups by the launcher | Unit test (duplicates skipped, newest 10 kept) |
+| Soft reset restarts the program with the same arguments | Unit test; **untested in game** |
+| Controller mapping | Unit tests; **untested with a real controller** |
+| Fast forward, volume | Compiles and links (CI); **untested in game** |
+| Faster text (Original/1.5x/2x/Instant) | Hook on `clMesWin::advanceText` (EUR 0x0200ef50, size 0x4d8 identical in `port/config/eur` and mlbis-decomp; struct offsets from the matched decompilation). Flag logic unit-tested; **untested in game** |
+| Screen layouts (vertical, side by side, single screen, swap, integer scaling) | Geometry and touch mapping unit-tested; **untested in game** |
 
 ## Gameplay milestone
 
-None. Nothing is playable. Current work is project foundation only.
+Unchanged from upstream: opening scene and field. BISR has not yet run the
+game. The next step needs the ROM owner: build on Windows per
+`docs/ROM_AND_WINDOWS_BUILD.md`, play, and report how far it gets.
 
-## Outstanding items
+## Supported ROM
 
-- Choose a project license (no LICENSE file yet).
-- Decide whether to create `develop` from this branch and merge to `main`.
-- Identify reference projects (e.g. an existing bis-recomp effort) and record
-  their exact URLs and commits in `references/REFERENCES.md`.
-- Confirm the supported ROM revision (game code + version) using
-  `bisr-rominfo` on a legally owned dump.
-- Next code milestone: ROM filesystem (FNT/FAT) and overlay table parsing.
+Europe `CLJP` revision 0, 134217728 bytes, SHA-1
+`5F35BFBF79A0947740795DD770D99E8EEA3AC85E`. Identify locally with
+`bisr-rominfo <rom>` or `Get-FileHash -Algorithm SHA1 <rom>`.
+
+## Outstanding
+
+- dsd 0.12.1 is the newest release and its binary contains every key that
+  `port/config/eur` uses (incl. `enable_dsprot`); that it reads the config
+  exactly as upstream's dsd did is only confirmed once a build with the ROM
+  succeeds.
+- Installer (`BISR-Setup-x64.exe`): not made; the portable zip comes first.
+
+- **Play test on Windows with the real ROM** (owner): run BISR.exe, build,
+  play; send the build log / game.log: verify touch, mic,
+  controller; find what breaks in battles, saving and progression.
+- Battles: not verified upstream or here. No static evidence of a specific
+  blocker yet; needs the play test or headless runs with a ROM.
+- In-game save/load: the 8 KiB backup model is unit-tested and the windowed
+  build now always keeps a save file; saving from the game menu is not yet
+  verified with the ROM.
+- Sound: upstream notes missing vibrato/portamento and crackling.
+- Linux/macOS game build: the runtime builds there, but `setup_game.py` and
+  the `.bat` scripts are Windows-only.
+- Untranslated instructions: upstream reports ~0.4 % of functions not fully
+  recompiled; the list can only be produced with the ROM.

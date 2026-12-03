@@ -35,6 +35,8 @@
 #include "gpu3d.h"
 #include "sound.h"
 #include "png.h"
+#include "restart.h"
+#include "text_speed.h"
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -103,6 +105,12 @@ static void stop(const char *why) {
     sched_stop(&cpu);
 }
 void platform_stop(const char *why) { stop(why); }
+/* BISR: Soft-Reset (L+R+Start+Select -> OS_ResetSystem), siehe main() */
+static int reset_requested;
+void platform_request_reset(void) {
+    reset_requested = 1;
+    stop("Soft-Reset");
+}
 
 /* Zählerbasierter Takt: alle 2^22 Speicherzugriffe ein Frame, auch wenn kein
  * Thread schläft (für Warteschleifen, die ohne zu schlafen auf Interrupts warten).
@@ -1446,7 +1454,10 @@ static void boot_entry(CPU *c, void *arg) {
  *   --fullscreen          im Vollbild starten (wie BIS_FULLSCREEN=1)
  *   --filter sharp|smooth Pixelfilter (wie BIS_FILTER)
  *   --card-delay N        Karten-Timing (wie BIS_CARD_DELAY, 0 = altes Sofort-Verhalten)
- *   --save DATEI          Spielstand in dieser Datei laden/speichern (Ordner wird angelegt) */
+ *   --save DATEI          Spielstand in dieser Datei laden/speichern (Ordner wird angelegt)
+ *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
+ *                         standardmaessig nach <extract>/../../saves/bis.sav) */
+static int no_save;
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1477,6 +1488,16 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--fullscreen")) { set_option_env("BIS_FULLSCREEN", "1"); continue; }
         if (!strcmp(a, "--filter") && i + 1 < argc) { set_option_env("BIS_FILTER", argv[++i]); continue; }
         if (!strcmp(a, "--card-delay") && i + 1 < argc) { set_option_env("BIS_CARD_DELAY", argv[++i]); continue; }
+        /* BISR: launcher settings */
+        if (!strcmp(a, "--volume") && i + 1 < argc) { set_option_env("BIS_VOLUME", argv[++i]); continue; }
+        if (!strcmp(a, "--ff-speed") && i + 1 < argc) { set_option_env("BIS_FF_SPEED", argv[++i]); continue; }
+        if (!strcmp(a, "--ff-mode") && i + 1 < argc) { set_option_env("BIS_FF_MODE", argv[++i]); continue; }
+        if (!strcmp(a, "--pad-layout") && i + 1 < argc) { set_option_env("BIS_PAD_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--text-speed") && i + 1 < argc) { set_option_env("BIS_TEXT_SPEED", argv[++i]); continue; }
+        if (!strcmp(a, "--layout") && i + 1 < argc) { set_option_env("BIS_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
+        if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
+        if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
     }
@@ -1484,6 +1505,7 @@ static int take_options(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;
     dbg_dmalog = getenv("BIS_DMALOG") != NULL; dbg_cardlog = getenv("BIS_CARDLOG") != NULL;
@@ -1498,6 +1520,18 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *dir = argv[1];
+#ifdef PLATFORM_SDL
+    /* BISR: Spielstand immer sichern, auch wenn der Start ohne --save erfolgt
+     * (BISLauncher, run_pc.bat). Sonst ginge der Fortschritt beim Schliessen verloren. */
+    if (!no_save && !arm7_get_save_path()) {
+        static char default_save[1024];
+        snprintf(default_save, sizeof default_save, "%s/../../saves/bis.sav", dir);
+        make_parent_dir(default_save);
+        arm7_set_save_path(default_save);
+        printf("Spielstand: %s\n", default_save);
+    }
+#endif
+    if (no_save) arm7_set_save_path(NULL);
     frame_limit = argc > 2 ? strtoull(argv[2], NULL, 0) : 600;
     mem_budget = (argc > 3 ? strtoull(argv[3], NULL, 0) : 2000) * 1000000ull;
     ctx_addr = argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 16) : 0;
@@ -1510,6 +1544,7 @@ int main(int argc, char **argv) {
         watch_lo = (uint32_t)strtoul(argv[5], &colon, 16);
         watch_hi = watch_lo + (*colon == ':' ? (uint32_t)strtoul(colon + 1, NULL, 16) : 4);
     }
+    text_speed_set(text_speed_parse(getenv("BIS_TEXT_SPEED")));   /* BISR */
     if (getenv("BIS_CARD_DELAY")) card_delay = (uint32_t)strtoul(getenv("BIS_CARD_DELAY"), NULL, 0);
     if (getenv("BIS_DUMP_EVERY")) dump_every = strtoull(getenv("BIS_DUMP_EVERY"), NULL, 0);   /* Bild alle N Frames */
     if (getenv("BIS_DUMP_FROM")) dump_from = strtoull(getenv("BIS_DUMP_FROM"), NULL, 0);
@@ -1578,6 +1613,17 @@ int main(int argc, char **argv) {
     sched_run(&cpu, BOOT_THREAD_KEY, boot_entry, NULL);
     hostprof_stop();
     arm7_flush_save();   /* Spielstand sichern (nur mit --save) */
+#ifdef PLATFORM_SDL
+    /* BISR: Soft-Reset im Spiel = Programm mit denselben Argumenten neu starten */
+    if (reset_requested && !getenv("BIS_NO_RESTART")) {
+        printf("Soft-Reset: Neustart\n");
+        frontend_shutdown();
+        /* BISR.exe restarts the game itself (it waits for this process): exit code 75 */
+        if (getenv("BISR_RESTART_EXIT")) return 75;
+        restart_self();   /* kehrt nur bei einem Fehler zurück */
+        return 1;
+    }
+#endif
 #ifndef PLATFORM_SDL
     dump_frame("ende");
 #endif

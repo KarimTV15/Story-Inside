@@ -878,11 +878,13 @@ def module_of(func, syms):
 
 def main():
     root = Path(sys.argv[1])
+    # BISR: --work <dir> reads config/, build/asm and writes build/recomp there instead of root
+    work = Path(sys.argv[sys.argv.index("--work") + 1]) if "--work" in sys.argv else root
     only = None
     if "--only" in sys.argv:
         only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
-    syms = load_symbols(root / "config" / "eur" / "arm9")
-    funcs = read_functions(root / "build" / "asm")
+    syms = load_symbols(work / "config" / "eur" / "arm9")
+    funcs = read_functions(work / "build" / "asm")
     for name, (addr, mod, kind, _args) in syms.items():
         if kind == "function":
             FUNC_AT[(mod, addr)] = name
@@ -892,7 +894,7 @@ def main():
     unknown = set(hle) - {f.name for f in funcs}
     if unknown:
         print(f"WARNUNG: HLE-Eintraege ohne Funktion: {', '.join(sorted(unknown))}")
-    out = root / "build" / "recomp"
+    out = work / "build" / "recomp"
     if "--out" in sys.argv:
         out = Path(sys.argv[sys.argv.index("--out") + 1])
     out.mkdir(parents=True, exist_ok=True)

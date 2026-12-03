@@ -1,5 +1,5 @@
-/* BISR: ARM7 SPI devices – touch screen (PXI channel 6) and microphone
- * (PXI channel 9). See arm7_spi.c. */
+/* BISR: ARM7 SPI devices – touch screen (PXI channel 6), power management
+ * (PXI channel 8) and microphone (PXI channel 9). See arm7_spi.c. */
 #pragma once
 #include <stdint.h>
 
@@ -25,6 +25,8 @@ const HostInput *arm7_spi_input(void);
 
 void arm7_spi_tp_command(uint32_t data);    /* channel 6 payload (word >> 6) */
 void arm7_spi_mic_command(uint32_t data);   /* channel 9 payload (word >> 6) */
+void arm7_spi_pm_command(uint32_t data);    /* channel 8 payload (word >> 6) */
+uint8_t arm7_spi_pm_register(unsigned reg); /* PMIC register 0..4 (tests, debugging) */
 /* Once per frame: touch auto-sampling messages and microphone samples. */
 void arm7_spi_vblank(void);
 

@@ -1,0 +1,136 @@
+/* BISR: save-file round trip through the ARM7 card replacement (arm7_hle.c).
+ *
+ * Drives the CARDi_Request protocol on PXI channel 11 the way the game does
+ * (INIT + buffer address, IDENTIFY, WRITE/PROGRAM, VERIFY, READ), flushes the
+ * save to a file, then starts a fresh process that reads it back.
+ *
+ * Usage: test_save <dir-for-temporary-files>   (runs both phases itself) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "recomp.h"
+#include "platform.h"
+#include "arm7_hle.h"
+#include "arm7_spi.h"
+
+/* ---------------------------------------------------------------- fakes */
+
+static uint8_t mem[0x400000];
+static uint8_t *at(uint32_t a) { return &mem[a & 0x3fffff]; }
+uint8_t rd8(uint32_t a) { return *at(a); }
+uint16_t rd16(uint32_t a) { return (uint16_t)(rd8(a) | rd8(a + 1) << 8); }
+uint32_t rd32(uint32_t a) { return rd16(a) | (uint32_t)rd16(a + 2) << 16; }
+void wr8(uint32_t a, uint32_t v) { *at(a) = (uint8_t)v; }
+void wr16(uint32_t a, uint32_t v) { wr8(a, v); wr8(a + 1, v >> 8); }
+void wr32(uint32_t a, uint32_t v) { wr16(a, v); wr16(a + 2, v >> 16); }
+void hle_hit(HleCat cat, const char *what) { (void)cat; (void)what; }
+int platform_inhibit_irq;
+void sound_command_list(uint32_t list) { (void)list; }
+void platform_request_reset(void) { abort(); }
+
+static int failures;
+#define CHECK(cond) do { if (!(cond)) { failures++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+#define TAG_CARD 11
+#define CMD_BUF 0x02100000u
+#define RAM_SRC 0x02110000u
+#define RAM_DST 0x02120000u
+enum { INIT = 0, IDENTIFY = 2, READ_BACKUP = 6, WRITE_BACKUP = 7, PROGRAM_BACKUP = 8, VERIFY_BACKUP = 9 };
+
+static void send(uint32_t data) { arm7_pxi_send(TAG_CARD | data << 6); }
+
+/* Sends one request, returns cmd->result and checks that exactly one reply came. */
+static uint32_t request(uint32_t req, uint32_t src, uint32_t dst, uint32_t len) {
+    wr32(CMD_BUF + 0x0c, src);
+    wr32(CMD_BUF + 0x10, dst);
+    wr32(CMD_BUF + 0x14, len);
+    wr32(CMD_BUF + 0x00, 0xdead);
+    send(req);
+    CHECK(!arm7_recv_empty());
+    uint32_t r = arm7_recv_pop();
+    CHECK((r & 0x1f) == TAG_CARD && ((r >> 5) & 1) == 1);
+    CHECK(arm7_recv_empty());
+    return rd32(CMD_BUF + 0x00);
+}
+
+static void card_init(void) {
+    send(INIT);
+    CHECK(arm7_recv_empty());          /* answer comes after the buffer address */
+    send(CMD_BUF);
+    CHECK(!arm7_recv_empty());
+    arm7_recv_pop();
+    wr32(CMD_BUF + 0x18, 0x2000);      /* 8 KiB backup memory */
+    CHECK(request(IDENTIFY, 0, 0, 0) == 0);
+}
+
+static uint8_t pattern(uint32_t i) { return (uint8_t)(i * 37u + 11u); }
+
+static int phase_write(const char *path) {
+    puts("1. Spielstand schreiben, pruefen, in Datei sichern");
+    remove(path);
+    arm7_set_save_path(path);
+    card_init();
+
+    /* Empty chip reads 0xff */
+    CHECK(request(READ_BACKUP, 0, RAM_DST, 0x40) == 0);
+    CHECK(rd8(RAM_DST) == 0xff && rd8(RAM_DST + 0x3f) == 0xff);
+
+    for (uint32_t i = 0; i < 0x2000; i++) wr8(RAM_SRC + i, pattern(i));
+    CHECK(request(WRITE_BACKUP, RAM_SRC, 0x0000, 0x1000) == 0);
+    CHECK(request(PROGRAM_BACKUP, RAM_SRC + 0x1000, 0x1000, 0x1000) == 0);
+    CHECK(request(VERIFY_BACKUP, RAM_SRC, 0x0000, 0x2000) == 0);      /* identical */
+    wr8(RAM_SRC + 5, (uint8_t)(pattern(5) ^ 1));
+    CHECK(request(VERIFY_BACKUP, RAM_SRC, 0x0000, 0x2000) != 0);      /* mismatch detected */
+
+    /* Out of range writes are refused without touching memory */
+    request(WRITE_BACKUP, RAM_SRC, 0x1ff0, 0x20);
+
+    arm7_flush_save();
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) return 1;
+    uint8_t buf[0x2001];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    CHECK(n == 0x2000);
+    int same = 1;
+    for (uint32_t i = 0; i < 0x2000 && i < n; i++) same &= buf[i] == pattern(i);
+    CHECK(same);
+    return failures != 0;
+}
+
+static int phase_read(const char *path) {
+    puts("2. Neuer Prozess: Spielstand wird aus der Datei geladen");
+    arm7_set_save_path(path);
+    card_init();
+    CHECK(request(READ_BACKUP, 0x0000, RAM_DST, 0x2000) == 0);
+    int same = 1;
+    for (uint32_t i = 0; i < 0x2000; i++) same &= rd8(RAM_DST + i) == pattern(i);
+    CHECK(same);
+    CHECK(request(READ_BACKUP, 0x1000, RAM_DST, 0x10) == 0);
+    CHECK(rd8(RAM_DST) == pattern(0x1000));
+    remove(path);
+    return failures != 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--read")) {
+        int r = phase_read(argv[2]);
+        puts(r ? "FEHLER" : "OK");
+        return r;
+    }
+    if (argc != 2) { fprintf(stderr, "usage: %s <temp-dir>\n", argv[0]); return 2; }
+    char path[1024], cmd[2300];
+    snprintf(path, sizeof path, "%s/bisr_test_save.sav", argv[1]);
+    if (phase_write(path)) { puts("FEHLER beim Schreiben"); return 1; }
+#ifdef _WIN32
+    /* cmd.exe drops the outer quotes of a command that starts with one */
+    snprintf(cmd, sizeof cmd, "\"\"%s\" --read \"%s\"\"", argv[0], path);
+#else
+    snprintf(cmd, sizeof cmd, "\"%s\" --read \"%s\"", argv[0], path);
+#endif
+    int r = system(cmd);
+    if (r != 0) { puts("FEHLER beim Lesen"); return 1; }
+    puts("OK – Spielstand-Test bestanden");
+    return 0;
+}

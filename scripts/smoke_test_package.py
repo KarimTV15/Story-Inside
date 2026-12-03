@@ -1,0 +1,93 @@
+"""Checks a built BISR-Windows-x64.zip on Windows without any ROM (used by CI).
+
+1. unpacks the zip
+2. BISR.exe --selftest-full: every bundled file present and matching tools/manifest.txt
+3. every bundled tool starts (dsd, Ninja, GCC, Python)
+4. the bundled GCC + SDL3 compile and link the complete game runtime the same way
+   recomp/setup_game.py does, against ROM-free stubs instead of recompiled game code,
+   and the result starts (without arguments it prints its usage, exit code 2)
+5. setup_game.py rejects a synthetic non-game ROM (exit code 3) after "stage verify"
+
+Usage: python scripts/smoke_test_package.py <BISR-Windows-x64.zip> <scratch folder>
+"""
+import os, shutil, struct, subprocess, sys, zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def run(cmd, expect=0, **kw):
+    print(">", " ".join(str(c) for c in cmd), flush=True)
+    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, errors="replace", **kw)
+    out = (p.stdout + p.stderr).strip()
+    print("\n".join(out.splitlines()[-15:]))
+    if expect is not None and p.returncode != expect:
+        sys.exit(f"FAILED: exit code {p.returncode}, expected {expect}")
+    return p.returncode, out
+
+
+def crc16(d):
+    c = 0xFFFF
+    for b in d:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
+    return c
+
+
+def main():
+    zpath, scratch = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
+    with zipfile.ZipFile(zpath) as z:
+        z.extractall(scratch)
+    app = scratch / "BISR-Windows-x64"
+    tools = app / "tools"
+
+    print("== 2. self-test")
+    run([app / "BISR.exe", "--selftest-full"])
+    print((app / "selftest.txt").read_text())
+
+    print("== 3. tools start")
+    run([tools / "dsd.exe", "--version"])
+    run([tools / "ninja.exe", "--version"])
+    gcc = tools / "w64devkit" / "bin" / "gcc.exe"
+    run([gcc, "--version"])
+    py = tools / "python" / "python.exe"
+    run([py, "-I", "-c", "import sys, hashlib, json, zipfile; print(sys.version)"])
+    run([py, "-I", app / "recomp" / "setup_game.py", "--help"])
+
+    print("== 4. bundled GCC + SDL3 build the runtime (ROM-free stubs)")
+    sdl = next(tools.glob("SDL3-*")) / "x86_64-w64-mingw32"
+    rt = app / "recomp" / "runtime"
+    stubs = ROOT / "port" / "recomp" / "test" / "romfree"
+    sources = ["boot_test.c", "sched.c", "threads_hle.c", "arm7_hle.c", "card.c", "vram.c", "render2d.c",
+               "gpu3d.c", "smc.c", "png.c", "hostprof.c", "sound.c", "frontend_sdl.c", "arm7_spi.c",
+               "input_map.c", "restart.c", "text_speed.c"]
+    out = scratch / "romfree"
+    out.mkdir()
+    env = dict(os.environ, PATH=str(gcc.parent) + os.pathsep + os.environ["PATH"])
+    run([gcc, "-O1", "-w", "-DRC_TRACE", "-DPLATFORM_SDL", "-I", app / "recomp" / "include", "-I", stubs,
+         "-I", rt, "-I", sdl / "include", "-o", out / "bis_pc_romfree.exe", *[rt / s for s in sources],
+         stubs / "stubs.c", "-L", sdl / "lib", "-lSDL3", "-lwinmm"], env=env)
+    shutil.copy2(sdl / "bin" / "SDL3.dll", out / "SDL3.dll")
+    # Without arguments the program loads (incl. SDL3.dll) and stops with its usage message, exit 2.
+    run([out / "bis_pc_romfree.exe"], expect=2, timeout=60)
+    print("runtime program starts and loads SDL3.dll")
+
+    print("== 5. build script rejects a non-game ROM")
+    h = bytearray(0x200)
+    h[0:9] = b"SYNTHETIC"
+    h[0x0C:0x10] = b"TEST"
+    h[0x15E:0x160] = struct.pack("<H", crc16(h[:0x15E]))
+    rom = scratch / "synthetic.nds"
+    rom.write_bytes(bytes(h) + bytes(1 << 20))
+    code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
+                      "--work", scratch / "work", "--tag", "smoke"], expect=3)
+    if "stage verify" not in text or "not the supported version" not in text:
+        sys.exit("FAILED: expected the verify stage and the version message")
+    print("OK: package smoke test passed")
+
+
+if __name__ == "__main__":
+    main()

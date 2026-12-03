@@ -12,6 +12,7 @@ void rc_CP_RestoreContext(CPU *c);
 void rc_OS_RescheduleThread(CPU *c);
 void rc_orig_OS_SelectThread(CPU *c);
 void rc_orig_func_01ff8d18(CPU *c);
+void rc_orig_func_0200ef50(CPU *c);
 void rc_func_02019a18(CPU *c);
 void rc_func_02045cb8(CPU *c);
 void rc_func_020471dc(CPU *c);

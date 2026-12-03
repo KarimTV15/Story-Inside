@@ -65,6 +65,30 @@ int main(void) {
     CHECK(!input_map_touch(-1, 300, &x, &y));
     CHECK(!input_map_touch(10, 384, &x, &y));
 
+    puts("6b. BISR: Bildschirm-Anordnungen");
+    {
+        ScreenGeometry g;
+        screen_geometry(SCREEN_VERTICAL, 0, &g);
+        CHECK(g.w == 256 && g.h == 384 && g.bot_y == 192 && g.top_y == 0);
+        CHECK(screen_touch(&g, 10, 200, 0, &x, &y) && x == 10 && y == 8);
+        CHECK(!screen_touch(&g, 10, 100, 0, &x, &y));
+        CHECK(screen_touch(&g, 300, 100, 1, &x, &y) && x == 255 && y == 0);   /* dragging: clamped */
+        screen_geometry(SCREEN_VERTICAL, 1, &g);                               /* swapped: bottom on top */
+        CHECK(g.bot_y == 0 && g.top_y == 192);
+        CHECK(screen_touch(&g, 5, 5, 0, &x, &y) && x == 5 && y == 5);
+        screen_geometry(SCREEN_HORIZONTAL, 0, &g);
+        CHECK(g.w == 512 && g.h == 192 && g.bot_x == 256);
+        CHECK(screen_touch(&g, 300, 50, 0, &x, &y) && x == 44 && y == 50);
+        CHECK(!screen_touch(&g, 100, 50, 0, &x, &y));
+        screen_geometry(SCREEN_TOP_ONLY, 0, &g);
+        CHECK(g.w == 256 && g.h == 192 && g.show_top && !g.show_bottom);
+        CHECK(!screen_touch(&g, 10, 10, 1, &x, &y));                           /* no touch screen visible */
+        screen_geometry(SCREEN_TOP_ONLY, 1, &g);                               /* swap shows the other one */
+        CHECK(!g.show_top && g.show_bottom && g.bot_x == 0 && g.bot_y == 0);
+        screen_geometry(SCREEN_BOTTOM_ONLY, 0, &g);
+        CHECK(screen_touch(&g, 255.5f, 191.5f, 0, &x, &y) && x == 255 && y == 191);
+    }
+
     puts("7. Stift-Cursor mit dem rechten Stick");
     float cx = 128, cy = 96;
     p = pad(0);
