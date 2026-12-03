@@ -1,8 +1,40 @@
-/* Fiber-Scheduler – siehe sched.h */
+/* Fiber-Scheduler – siehe sched.h
+ *
+ * Fibers: Windows-Fibers unter Windows, ucontext (POSIX) unter Linux und macOS.
+ * BISR: POSIX-Backend ergänzt, damit Laufzeit und Tests auch dort laufen. */
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700   /* ucontext unter macOS */
+#endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#endif
 #include <string.h>
 #include "sched.h"
+
+/* ---------------------------------------------------------------- Fiber-Schicht */
+
+#ifdef _WIN32
+typedef LPVOID Fiber;
+typedef void (WINAPI *FiberProc)(LPVOID);
+#define FIBER_PROC(name, arg) static void WINAPI name(LPVOID arg)
+#else
+typedef void (*FiberProc)(void *);
+typedef struct PosixFiber { ucontext_t ctx; void *stack; size_t size; FiberProc proc; void *arg; } *Fiber;
+#define FIBER_PROC(name, arg) static void name(void *arg)
+#endif
+
+static Fiber fiber_create(size_t commit, size_t reserve, FiberProc proc, void *arg);
+static void fiber_delete(Fiber f);
+static void fiber_switch(Fiber f);
+static Fiber fiber_root(void);
 
 #define MAX_THREADS   64
 #define STACK_COMMIT  (256 * 1024)
@@ -14,7 +46,7 @@ enum { SLOT_FREE = 0, SLOT_ALIVE, SLOT_FINISHED };
 typedef struct {
     uint32_t key;
     int state;
-    LPVOID fiber;
+    Fiber fiber;
     SchedEntry entry;
     void *arg;
     CPU saved;                 /* CPU-Kontext, während der Thread schläft */
@@ -25,7 +57,7 @@ typedef struct {
 
 static Slot slots[MAX_THREADS];
 static int cur = -1;           /* -1 = Wurzel-Fiber (kein Spiel-Thread) */
-static LPVOID root_fiber;
+static Fiber root_fiber;
 static CPU *gc;
 unsigned sched_violations;
 
@@ -123,7 +155,7 @@ void sched_rebind_current(uint32_t key) {
     int other = find(key);
     if (other >= 0 && other != cur) {
         if (slots[other].state == SLOT_ALIVE) { violation("Schluessel gehoert schon einem laufenden Thread", key); return; }
-        if (slots[other].fiber) DeleteFiber(slots[other].fiber);
+        if (slots[other].fiber) fiber_delete(slots[other].fiber);
         memset(&slots[other], 0, sizeof slots[other]);
     }
     sched_trace(TR_BIND, slots[cur].key, key);
@@ -155,12 +187,12 @@ static void resume_self(int me) {
 }
 
 static void jump_to(int target) {
-    if (target < 0) { cur = -1; SwitchToFiber(root_fiber); return; }
+    if (target < 0) { cur = -1; fiber_switch(root_fiber); return; }
     cur = target;
-    SwitchToFiber(slots[target].fiber);
+    fiber_switch(slots[target].fiber);
 }
 
-static void WINAPI fiber_proc(LPVOID p) {
+FIBER_PROC(fiber_proc, p) {
     Slot *s = (Slot *)p;
     int me = (int)(s - slots);
     volatile uint64_t canary[CANARY_WORDS];
@@ -187,7 +219,7 @@ static int create(uint32_t key, SchedEntry entry, void *arg) {
     int i = find(key);
     if (i >= 0 && slots[i].state == SLOT_FINISHED) {
         /* Schlüssel wird wiederverwendet (z. B. neuer Thread an derselben Adresse) */
-        if (slots[i].fiber) DeleteFiber(slots[i].fiber);
+        if (slots[i].fiber) fiber_delete(slots[i].fiber);
         memset(&slots[i], 0, sizeof slots[i]);
     }
     for (i = 0; i < MAX_THREADS && slots[i].state != SLOT_FREE; i++) {}
@@ -198,8 +230,8 @@ static int create(uint32_t key, SchedEntry entry, void *arg) {
     s->state = SLOT_ALIVE;
     s->entry = entry;
     s->arg = arg;
-    s->fiber = CreateFiberEx(STACK_COMMIT, STACK_RESERVE, FIBER_FLAG_FLOAT_SWITCH, fiber_proc, s);
-    if (!s->fiber) { violation("CreateFiberEx fehlgeschlagen", key); s->state = SLOT_FREE; return -1; }
+    s->fiber = fiber_create(STACK_COMMIT, STACK_RESERVE, fiber_proc, s);
+    if (!s->fiber) { violation("Fiber anlegen fehlgeschlagen", key); s->state = SLOT_FREE; return -1; }
     sched_trace(TR_CREATE, key, 0);
     return i;
 }
@@ -255,10 +287,9 @@ void sched_stop(CPU *c) {
 
 void sched_run(CPU *c, uint32_t main_key, SchedEntry entry, void *arg) {
     gc = c;
-    if (!IsThreadAFiber()) root_fiber = ConvertThreadToFiber(NULL);
-    else root_fiber = GetCurrentFiber();
+    root_fiber = fiber_root();
     for (int i = 0; i < MAX_THREADS; i++)
-        if (slots[i].fiber) DeleteFiber(slots[i].fiber);
+        if (slots[i].fiber) fiber_delete(slots[i].fiber);
     memset(slots, 0, sizeof slots);
     cur = -1;
     stopping = 0;
@@ -273,7 +304,7 @@ void sched_run(CPU *c, uint32_t main_key, SchedEntry entry, void *arg) {
     /* zurück im Wurzel-Fiber: Haupt-Thread fertig oder sched_stop() */
     cur = -1;
     for (int i = 0; i < MAX_THREADS; i++) {
-        if (slots[i].fiber) DeleteFiber(slots[i].fiber);
+        if (slots[i].fiber) fiber_delete(slots[i].fiber);
         slots[i].fiber = NULL;
         if (slots[i].state == SLOT_ALIVE) slots[i].state = SLOT_FINISHED;
     }
@@ -289,3 +320,68 @@ void sched_debug_corrupt_canary(uint32_t key) {
     int i = find(key);
     if (i >= 0 && slots[i].canary) ((uint64_t *)slots[i].canary)[3] ^= 1;
 }
+
+/* ---------------------------------------------------------------- Fiber-Backends */
+
+#ifdef _WIN32
+static Fiber fiber_create(size_t commit, size_t reserve, FiberProc proc, void *arg) {
+    return CreateFiberEx(commit, reserve, FIBER_FLAG_FLOAT_SWITCH, proc, arg);
+}
+static void fiber_delete(Fiber f) { DeleteFiber(f); }
+static void fiber_switch(Fiber f) { SwitchToFiber(f); }
+static Fiber fiber_root(void) {
+    return IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(NULL);
+}
+#else
+static struct PosixFiber posix_root;
+static Fiber posix_cur = &posix_root;
+static Fiber posix_starting;   /* Fiber, das gerade zum ersten Mal läuft */
+
+/* makecontext übergibt nur int-Argumente; Startfunktion und Argument stehen
+ * deshalb im Fiber-Objekt, das fiber_switch kurz vor dem Wechsel merkt. */
+static void posix_trampoline(void) {
+    Fiber self = posix_starting;
+    self->proc(self->arg);
+    abort();   /* ein Fiber darf nie zurückkehren */
+}
+
+static Fiber fiber_create(size_t commit, size_t reserve, FiberProc proc, void *arg) {
+    (void)commit;   /* Seiten werden ohnehin erst bei Benutzung belegt */
+    struct PosixFiber *volatile f = calloc(1, sizeof *f);   /* volatile: getcontext kehrt ggf. zweimal zurück */
+    if (!f) return NULL;
+    f->size = reserve;
+    f->proc = proc;
+    f->arg = arg;
+    f->stack = mmap(NULL, reserve, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON
+#ifdef MAP_NORESERVE
+                    | MAP_NORESERVE
+#endif
+                    , -1, 0);
+    if (f->stack == MAP_FAILED) { free(f); return NULL; }
+    if (getcontext(&f->ctx) != 0) { munmap(f->stack, reserve); free(f); return NULL; }
+    f->ctx.uc_stack.ss_sp = f->stack;
+    f->ctx.uc_stack.ss_size = reserve;
+    f->ctx.uc_link = NULL;
+    makecontext(&f->ctx, posix_trampoline, 0);
+    return f;
+}
+
+static void fiber_delete(Fiber f) {
+    if (!f || f == &posix_root) return;
+    munmap(f->stack, f->size);
+    free(f);
+}
+
+static void fiber_switch(Fiber f) {
+    Fiber from = posix_cur;
+    if (f == from) return;
+    posix_starting = f;
+    posix_cur = f;
+    swapcontext(&from->ctx, &f->ctx);
+}
+
+static Fiber fiber_root(void) {
+    posix_cur = &posix_root;
+    return &posix_root;
+}
+#endif

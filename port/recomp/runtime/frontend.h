@@ -7,6 +7,9 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom);   /* je 256x
 /* Liest Tastatur: keys = KEYINPUT-Bits (aktiv-niedrig), xy = Bits 10 (X) / 11 (Y).
  * Rückgabe 0 = Fenster geschlossen. */
 int frontend_poll(uint16_t *keys, uint16_t *xy);
+/* BISR: Maus/Stick als Touchscreen und Mikrofon-Taste des letzten frontend_poll */
+struct HostInput;
+void frontend_host_input(struct HostInput *out);
 void frontend_pace(void);                                        /* auf 60 Bilder/s bremsen */
 /* Lauf beendet (z. B. Absturz): letztes Bild stehen lassen, Grund im Titel, bis das Fenster zu ist */
 void frontend_wait_close(const char *reason);

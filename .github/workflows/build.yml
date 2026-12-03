@@ -13,6 +13,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  SDL_VERSION: "3.4.20"   # same version as the upstream Windows build
+
+# No ROM is available (or ever downloaded) in CI. Everything here builds and
+# tests without game data: unit tests with synthetic fixtures, and link checks
+# of the complete runtime against ROM-free stubs (which cannot run the game).
+
 jobs:
   guard:
     name: Prohibited-data check
@@ -21,24 +28,90 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./scripts/check-no-rom-data.sh
 
-  build:
-    name: ${{ matrix.os }}
+  linux:
+    name: Linux (GCC, SDL3)
     needs: guard
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    # No ROM is available (or ever downloaded) in CI.
-    # Only unit tests with synthetic fixtures run here.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ env.SDL_VERSION }}-ubuntu-headless-v1
+      - name: Build SDL3 (headless; window/audio backends not needed for a link check)
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b release-${SDL_VERSION} https://github.com/libsdl-org/SDL sdl-src
+          cmake -S sdl-src -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DCMAKE_INSTALL_PREFIX=$HOME/sdl3
+          cmake --build sdl-build --parallel 2
+          cmake --install sdl-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH=$HOME/sdl3
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Check the SDL frontend was linked
+        run: test -x build/bis_pc_romfree
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
 
+  macos:
+    name: macOS (Clang, SDL3)
+    needs: guard
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL3
+        run: brew install sdl3 ninja
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+  windows-mingw:
+    name: Windows (MinGW GCC + SDL3, like the game build)
+    needs: guard
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-sdl3
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Check the SDL frontend was linked
+        run: test -f build/bis_pc_romfree.exe
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+  windows-msvc:
+    name: Windows (MSVC)
+    needs: guard
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON
-
       - name: Build
         run: cmake --build build --config Release --parallel 2
-
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure

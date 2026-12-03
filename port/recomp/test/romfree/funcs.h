@@ -1,0 +1,17 @@
+/* BISR: ROM-free stand-in for the generated build/recomp/funcs.h.
+ *
+ * Declares only the generated functions that the runtime calls directly, so
+ * the complete runtime (and the SDL frontend) can be compiled and linked in CI
+ * without a ROM. The program built this way cannot run the game. */
+#pragma once
+#include "recomp.h"
+
+void rc_main(CPU *c);
+void rc_CP_SaveContext(CPU *c);
+void rc_CP_RestoreContext(CPU *c);
+void rc_OS_RescheduleThread(CPU *c);
+void rc_orig_OS_SelectThread(CPU *c);
+void rc_orig_func_01ff8d18(CPU *c);
+void rc_func_02019a18(CPU *c);
+void rc_func_02045cb8(CPU *c);
+void rc_func_020471dc(CPU *c);

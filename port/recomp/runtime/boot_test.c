@@ -28,6 +28,7 @@
 #include "platform.h"
 #include "sched.h"
 #include "arm7_hle.h"
+#include "arm7_spi.h"
 #include "card.h"
 #include "vram.h"
 #include "render2d.h"
@@ -967,7 +968,8 @@ static void resched_if_pending(CPU *c) {
 /* ---- Eingabe-Automatik (Tests ohne Fenster), Umgebungsvariable BIS_INPUT:
  *   "1100:start,1300:a,1500:a"  -> Taste ab diesem Frame für 6 Frames gedrückt
  * Tasten: a b x y start select up down left right l r. Reproduzierbar, da an Frames gebunden. */
-static struct { uint64_t frame; uint16_t keybit; int xy; } script[1024];
+/* BISR: kind 0 = Taste, 1 = Touch (tx/ty), 2 = Mikrofon */
+static struct { uint64_t frame; uint16_t keybit; int xy; int kind, tx, ty; } script[1024];
 static int script_n;
 
 static void script_load(void) {
@@ -986,6 +988,17 @@ static void script_load(void) {
         char key[16] = { 0 };
         unsigned long long f;
         if (sscanf(s, "%llu:%15[a-z]", &f, key) != 2) break;
+        /* BISR: "F:touch@X/Y" (Stift auf dem unteren Bildschirm) und "F:mic" (Pusten) */
+        if (!strcmp(key, "touch")) {
+            int tx = 0, ty = 0;
+            const char *at = strchr(s, '@');
+            if (at && sscanf(at, "@%d/%d", &tx, &ty) == 2) {
+                script[script_n].frame = f; script[script_n].kind = 1;
+                script[script_n].tx = tx; script[script_n].ty = ty; script_n++;
+            }
+        } else if (!strcmp(key, "mic")) {
+            script[script_n].frame = f; script[script_n].kind = 2; script_n++;
+        }
         for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++)
             if (!strcmp(key, names[i].name)) { script[script_n].frame = f; script[script_n].keybit = names[i].bit; script[script_n].xy = names[i].xy; script_n++; }
         s = strchr(s, ',');
@@ -997,12 +1010,16 @@ static void script_apply(void) {
     if (!script_n) return;
     keys_in = 0x03ff;
     keys_xy = 0x0c00;
+    HostInput hi = { 0, 0, 0, 0 };
     for (int i = 0; i < script_n; i++) {
         if (frames >= script[i].frame && frames < script[i].frame + 6) {
-            if (script[i].xy) keys_xy &= (uint16_t)~script[i].keybit; else keys_in &= (uint16_t)~script[i].keybit;
+            if (script[i].kind == 1) { hi.touch_down = 1; hi.touch_x = script[i].tx; hi.touch_y = script[i].ty; }
+            else if (script[i].kind == 2) hi.mic_active = 1;
+            else if (script[i].xy) keys_xy &= (uint16_t)~script[i].keybit; else keys_in &= (uint16_t)~script[i].keybit;
             HLE(SIMULIERT, "Tasten: Eingabe-Automatik (BIS_INPUT)");
         }
     }
+    arm7_spi_set_input(&hi);
 }
 
 static void vblank(CPU *c) {
@@ -1040,15 +1057,26 @@ static void vblank(CPU *c) {
         render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
         frontend_present(top, bottom);
         if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
+        {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
+            HostInput hi;
+            frontend_host_input(&hi);
+            arm7_spi_set_input(&hi);
+        }
         frontend_pace();
         platform_inhibit_irq--;
     }
 #endif
+    /* BISR: ARM7-Ersatz für Touchscreen (Auto-Abtastung) und Mikrofon */
+    platform_inhibit_irq++;
+    arm7_spi_vblank();
+    platform_inhibit_irq--;
     /* ARM7-Ersatz: X/Y-Tasten in den gemeinsamen Puffer (Bits 0-9 und 12-15 bleiben 0:
      * kein Debug-Knopf, Stift nicht unten, Klappe offen) */
     {
         uint8_t *xy = ptr(HW_BUTTON_XY_BUF);
-        xy[0] = (uint8_t)keys_xy; xy[1] = (uint8_t)(keys_xy >> 8);
+        /* BISR: Bit 6 = Stift unten (0 = gedrückt, 1 = oben, wie auf der Hardware) */
+        uint16_t xyv = (uint16_t)((keys_xy & ~0x0040u) | (arm7_spi_input()->touch_down ? 0 : 0x0040u));
+        xy[0] = (uint8_t)xyv; xy[1] = (uint8_t)(xyv >> 8);
         /* ARM7-Ersatz: VBlank-Zähler im Systembereich (0x027FFC3C). Die Frame-Funktion
          * 0x01ff8d18 ruft daraus pro vergangenem Frame die Sound-Verwaltung (NNS) auf. */
         uint8_t *vc = ptr(0x027ffc3cu);
@@ -1536,7 +1564,9 @@ int main(int argc, char **argv) {
     wr32(0x027ffc00u + 0x388 + 4, 0xffffffffu);
     HLE(SIMULIERT, "ARM7: alle PXI-Kanaele als bereit gemeldet (ohne echte Gegenstelle)");
     set_io16(0x130, 0x03ff);
-    wr16(HW_BUTTON_XY_BUF, keys_xy);   /* X/Y nicht gedrückt (aktiv-niedrig) */
+    wr16(HW_BUTTON_XY_BUF, keys_xy | 0x0040u);   /* BISR: Stift oben */
+    arm7_spi_reset();
+    arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */   /* X/Y nicht gedrückt (aktiv-niedrig) */
     script_load();
 
     printf("Funktionen: %u, Frame-Limit %llu, Budget %llu Mio. Speicherzugriffe\n",

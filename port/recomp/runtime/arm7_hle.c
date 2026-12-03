@@ -19,6 +19,7 @@
 #include "platform.h"
 #include "arm7_hle.h"
 #include "sound.h"
+#include "arm7_spi.h"
 
 #define TAG_FS 11
 
@@ -35,6 +36,7 @@ static void reply(uint32_t tag, uint32_t flag, uint32_t data) {
 void arm7_reply(uint32_t tag, uint32_t flag, uint32_t data) { reply(tag, flag, data); }   /* sound.c: Alarme */
 
 int arm7_recv_empty(void) { return recv_head == recv_tail; }
+unsigned arm7_recv_count(void) { return recv_tail - recv_head; }   /* BISR: Füllstand (arm7_spi.c) */
 
 uint32_t arm7_recv_pop(void) {
     if (arm7_recv_empty()) return 0;
@@ -199,31 +201,12 @@ static void rtc_command(uint32_t data) {
     reply(TAG_RTC, 0, cmd << 8);   /* Befehl zurück, Ergebnis 0 = Erfolg */
 }
 
-/* ---------------------------------------------------------------- Kanal 6: Touch */
+/* ---------------------------------------------------------------- Kanal 6: Touch, Kanal 9: Mikrofon */
 
-#define TAG_TP 6
-#define TP_RAW 0x027fffaau   /* HW_TOUCHPANEL_BUF: x | y<<12 | berührt<<24 | Gültigkeit<<25 */
-
-/* Befehle kommen in Paketen (Sender z. B. 0x0203f490 = TP_RequestAutoSamplingStart):
- *   erstes Paket:  Bit 25 | Befehl<<8 | Argument (z. B. Frequenz)
- *   letztes Paket: Bit 24 | 0x10000 | Argument (z. B. VCount-Zeile)
- * Ein Befehl aus einem einzigen Paket hat Bit 24 und 25 gesetzt.
- * Antwort (TPi_TpCallback, 0x0203efdc): Bit 24 | Befehl<<8 | Ergebnis (0 = Erfolg).
- * Der Callback löscht dann das Beschäftigt-Bit (1 << Befehl). */
-static uint32_t tp_cmd;
-
-static void tp_command(uint32_t data) {
-    if (data & 0x02000000u) tp_cmd = (data >> 8) & 0x7f;   /* erstes Paket: Befehl merken */
-    if (!(data & 0x01000000u)) return;            /* erst nach dem letzten Paket antworten */
-    uint32_t cmd = tp_cmd;
-    if (cmd == 0) {
-        wr32(TP_RAW, 0);                          /* Einzelmessung: nicht berührt */
-        HLE(SIMULIERT, "ARM7 Touch: Messung (kein Stylus auf dem Bildschirm)");
-    } else {
-        HLE(SIMULIERT, "ARM7 Touch: Befehl bestaetigt (z. B. Auto-Abtastung)");
-    }
-    reply(TAG_TP, 0, 0x01000000u | cmd << 8);
-}
+/* BISR: Touch und Mikrofon sind nach arm7_spi.c umgezogen (Auto-Abtastung mit
+ * Mausdaten, Kalibrierung, Mikrofon-Protokoll). */
+#define TAG_TP  6
+#define TAG_MIC 9
 
 /* ---------------------------------------------------------------- Kanal 7: Sound */
 
@@ -276,7 +259,10 @@ void arm7_pxi_send(uint32_t word) {
         rtc_command(data);
         break;
     case TAG_TP:
-        tp_command(data);
+        arm7_spi_tp_command(data);
+        break;
+    case TAG_MIC:
+        arm7_spi_mic_command(data);
         break;
     case TAG_SND:
         snd_command(data);

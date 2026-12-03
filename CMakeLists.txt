@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(BISR
     VERSION 0.0.1
     DESCRIPTION "Mario & Luigi: Bowser's Inside Story Recompiled"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,4 +43,12 @@ endif()
 if(BISR_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+option(BISR_BUILD_PORT "Build the port/ runtime tests and ROM-free link checks" ON)
+if(BISR_BUILD_PORT)
+    if(NOT BISR_BUILD_TESTS)
+        enable_testing()
+    endif()
+    include(cmake/port.cmake)
 endif()
