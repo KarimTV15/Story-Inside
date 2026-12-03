@@ -295,6 +295,27 @@ static void test_input_clamp(void) {
     CHECK(arm7_spi_input()->touch_x == 255 && arm7_spi_input()->touch_y == 0);
 }
 
+static void test_language(void) {
+    puts("11. BISR: Sprache in den Benutzereinstellungen (nvramUserInfo + 0x64, Bits 0-2)");
+    CHECK(arm7_spi_language_code("english") == 1);
+    CHECK(arm7_spi_language_code("French") == 2);
+    CHECK(arm7_spi_language_code("GERMAN") == 3);
+    CHECK(arm7_spi_language_code("italian") == 4);
+    CHECK(arm7_spi_language_code("spanish") == 5);
+    CHECK(arm7_spi_language_code("3") == 3);
+    CHECK(arm7_spi_language_code("japanese") == -1);
+    CHECK(arm7_spi_language_code("auto") == -1);
+    CHECK(arm7_spi_language_code("englishx") == -1);
+    CHECK(arm7_spi_language_code(NULL) == -1);
+    wr8(SPI_NVRAM_OPTION_ADDR, 0xf8);      /* other option bits set: must survive */
+    wr8(SPI_NVRAM_OPTION_ADDR + 1, 0x7c);
+    arm7_spi_set_language(3);
+    CHECK(rd16(SPI_NVRAM_OPTION_ADDR) == 0x7cfb);
+    arm7_spi_set_language(9);              /* invalid: unchanged */
+    CHECK(rd16(SPI_NVRAM_OPTION_ADDR) == 0x7cfb);
+    CHECK(SPI_NVRAM_OPTION_ADDR == SPI_TP_CALIB_ADDR + 12);   /* NVRAMConfigTpCalibData is 12 bytes */
+}
+
 int main(void) {
     test_calibration();
     test_touch_word();
@@ -306,6 +327,7 @@ int main(void) {
     test_mic_single_and_errors();
     test_input_clamp();
     test_pm();
+    test_language();
     if (failures) { printf("FEHLER: %d Pruefung(en) fehlgeschlagen\n", failures); return 1; }
     puts("OK – alle ARM7-SPI-Tests bestanden");
     return 0;

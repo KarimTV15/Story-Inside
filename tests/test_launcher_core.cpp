@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "bisr/launcher/core.h"
 #include "test_framework.h"
 
@@ -95,6 +96,9 @@ TEST_CASE("launcher: build cache states") {
     CHECK(c1.status == BuildStatus::Incomplete);
     CHECK(c1.detail.find("BUILD GAME") != std::string::npos);
     fs::remove_all(v1);
+    auto v2 = make_build("bisr_test_build_v2", "0.2.2-preview", 2);   // no --language yet
+    CHECK(check_build(v2, kSha, true).status == BuildStatus::Incomplete);
+    fs::remove_all(v2);
 }
 
 TEST_CASE("launcher: setup_game.py output lines") {
@@ -128,6 +132,19 @@ TEST_CASE("launcher: settings round trip and game arguments") {
     CHECK(t.get("volume") == "40");
     auto a = t.game_args();
     CHECK(a.back() == "--fullscreen");
+    auto lang = std::find(a.begin(), a.end(), std::string("--language"));
+    REQUIRE(lang != a.end());
+    CHECK(*(lang + 1) == "english");                     // default
+    t.set("language", "german");
+    t.set("audio_buffer", "12");
+    t.set("vsync", "1");
+    t.set("show_fps", "0");
+    t.set("language", "klingon");                        // not a choice: ignored
+    auto b2 = t.game_args();
+    CHECK(*(std::find(b2.begin(), b2.end(), std::string("--language")) + 1) == "german");
+    CHECK(*(std::find(b2.begin(), b2.end(), std::string("--audio-buffer")) + 1) == "12");
+    CHECK(std::find(b2.begin(), b2.end(), std::string("--vsync")) != b2.end());
+    CHECK(std::find(b2.begin(), b2.end(), std::string("--hide-fps")) != b2.end());
     BuildCheck b;
     b.extract = "/w/extract/eur";
     auto pa = play_command_args(b, "/r/My ROM.nds", "/d/bis.sav", t);

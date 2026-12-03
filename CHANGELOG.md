@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed / added (develop) - 0.2.3-preview (after the first play test)
+- **Up did not work** (keyboard and controller): the runtime wrote a "pen up"
+  flag into bit 6 of `HW_BUTTON_XY_BUF`, which the game ORs with KEYINPUT, so Up
+  always read as released, and while the touch screen was held Up read as
+  pressed. The word now holds only X/Y (and the lid bit) as the NitroSDK ARM7
+  writes it (`pad_xyButton.c`). Bug introduced by BISR in `beb64c8`.
+- Touch: the first touches are logged to `game.log` with the game's own touch
+  buffer (`samplingBufs`, 0x0205bac4) for diagnosis.
+- Settings: **Language** (English, French, German, Italian, Spanish; written to
+  the firmware user settings the game reads with `OS_GetOwnerInfo`), **VSync**,
+  **Show FPS**, **Sound buffer** (85-270 ms). After the sound runs dry it restarts
+  with a short silence instead of crackling on every frame.
+- Build format 3: builds made before 0.2.3 must be rebuilt (the game program
+  needs the new options).
+
 ### Fixed (develop) - 0.2.2-preview
 - 0.2.1 wrote `bisr_build.json` without `rom_sha1` and `profile` (a code comment
   hid them), so every build was reported as "belongs to a different ROM". The

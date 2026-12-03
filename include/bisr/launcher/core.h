@@ -14,9 +14,9 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.2-preview";
-// bisr_build.json "format": 2 = the game program takes --rom (0.2.0 builds could not start).
-inline constexpr int kBuildFormat = 2;
+inline constexpr std::string_view kVersion = "0.2.3-preview";
+// bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps.
+inline constexpr int kBuildFormat = 3;
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).

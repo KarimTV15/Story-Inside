@@ -61,6 +61,9 @@ static void apply_layout(void) {
 }
 
 static int ff_speed = 3, ff_toggle_mode, ff_toggled, ff_active;
+static int vsync_on, show_fps = 1;   /* BISR: BIS_VSYNC, BIS_SHOW_FPS */
+static int audio_buffer_frames = 8;  /* BISR: BIS_AUDIO_BUFFER, see frontend_pace */
+#define AUDIO_TARGET_BYTES ((uint32_t)(32728 * 4 * audio_buffer_frames / 60))
 static uint64_t ff_frame;
 
 /* Einstellungen vom Launcher (Umgebungsvariablen):
@@ -95,6 +98,11 @@ int frontend_init(void) {
         }
         else fprintf(stderr, "Ton: %s\n", SDL_GetError());
     }
+    audio_buffer_frames = env_int("BIS_AUDIO_BUFFER", 8);   /* BISR */
+    if (audio_buffer_frames < 4) audio_buffer_frames = 4;
+    if (audio_buffer_frames > 16) audio_buffer_frames = 16;
+    vsync_on = env_int("BIS_VSYNC", 0) != 0;
+    show_fps = env_int("BIS_SHOW_FPS", 1) != 0;
     ff_speed = env_int("BIS_FF_SPEED", 3);
     if (ff_speed < 2) ff_speed = 2;
     if (ff_speed > 4) ff_speed = 4;
@@ -121,7 +129,7 @@ int frontend_init(void) {
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 0; }
     ren = SDL_CreateRenderer(win, NULL);
     if (!ren) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 0; }
-    SDL_SetRenderVSync(ren, 0);
+    SDL_SetRenderVSync(ren, vsync_on ? 1 : 0);   /* BISR: optional VSync (no tearing) */
     apply_layout();   /* BISR */
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 384);
     if (!tex) { fprintf(stderr, "SDL_CreateTexture: %s\n", SDL_GetError()); return 0; }
@@ -178,14 +186,25 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
         static int16_t buf[4096 * 2];
         int n = sound_take_samples(buf, 4096);
         if (ff_active) n = 0;   /* BISR: no sped-up sound while fast forwarding */
-        if (audio && n && SDL_GetAudioStreamQueued(audio) < 32728 * 4 / 3)   /* Notbremse: > 330 ms */
-            SDL_PutAudioStreamData(audio, buf, n * 4);
+        if (audio && n) {
+            int queued = SDL_GetAudioStreamQueued(audio);
+            if (queued == 0) {
+                /* BISR: the sound ran dry (the PC was too slow for a moment). Restart with
+                 * half the cushion of silence, so one slow frame gives one short gap
+                 * instead of a crackle on every following frame. */
+                static int16_t silence[32728 / 60 * 8 * 2];
+                int frames = audio_buffer_frames / 2;
+                SDL_PutAudioStreamData(audio, silence, (int)(32728 / 60) * 4 * frames);
+            }
+            if (queued < (int)AUDIO_TARGET_BYTES * 3)   /* Notbremse: weit mehr als das Polster */
+                SDL_PutAudioStreamData(audio, buf, n * 4);
+        }
     }
 
     /* Bildrate im Fenstertitel */
     fps_frames++;
     uint64_t now = SDL_GetTicksNS();
-    if (now - fps_t0 >= 1000000000ull) {
+    if (show_fps && now - fps_t0 >= 1000000000ull) {
         char title[160];
         SDL_snprintf(title, sizeof title, "Mario & Luigi: Bowser's Inside Story - PC (prototype) - %.1f fps%s",
                      (double)fps_frames * 1e9 / (double)(now - fps_t0), ff_active ? " - fast forward" : "");
@@ -339,7 +358,8 @@ void frontend_wait_close(const char *reason) {
 /* Mit Ton gibt die Soundkarte den Takt vor: weiterrechnen, sobald weniger als ~5 Bilder Ton
  * (≈ 80 ms) warten. Das Polster überbrückt Schwankungen der Rechenzeit; vorher kam pro Bild
  * genau ein Bild Ton ohne Puffer an, jede kleine Verzögerung riss eine Lücke (Knacken). */
-#define AUDIO_TARGET_BYTES (32728 * 4 * 5 / 60)
+/* BISR: the cushion is a setting (BIS_AUDIO_BUFFER = frames, 4..16, default 8 = ~135 ms):
+ * more frames = fewer crackles on a slow or busy PC, a little more sound delay. */
 
 void frontend_pace(void) {
     if (ff_active) {   /* BISR: clock pacing at n times the DS frame rate */
@@ -351,7 +371,7 @@ void frontend_pace(void) {
     }
     if (audio) {
         uint64_t t0 = SDL_GetTicksNS();
-        while (SDL_GetAudioStreamQueued(audio) > AUDIO_TARGET_BYTES && SDL_GetTicksNS() - t0 < 100000000ull)
+        while (SDL_GetAudioStreamQueued(audio) > (int)AUDIO_TARGET_BYTES && SDL_GetTicksNS() - t0 < 100000000ull)
             SDL_DelayNS(500000);
         next_frame_ns = SDL_GetTicksNS();
         return;

@@ -106,7 +106,7 @@ def verify_modules(dsd, work, extract, rom_sha1, env):
     return "modules"
 
 
-BUILD_FORMAT = 2   # BISR: 2 = the game program takes --rom <file> (needed to start)
+BUILD_FORMAT = 3   # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps
 
 
 def build_info(tag, rom_sha1, exe_sha256, verification, seconds):

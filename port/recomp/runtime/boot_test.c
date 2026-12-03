@@ -1069,6 +1069,17 @@ static void vblank(CPU *c) {
             HostInput hi;
             frontend_host_input(&hi);
             arm7_spi_set_input(&hi);
+            /* BISR: the first touches go to the log with what the game's touch buffer holds
+             * (samplingBufs, 0x0205bac4 in EUR per mlbis-decomp), to diagnose touch problems */
+            static int was_down, logged;
+            if (hi.touch_down != was_down && logged < 12) {
+                const uint8_t *b = ptr(0x0205bac4u);
+                fprintf(stderr, "  [touch] %s x=%d y=%d auto=%d game buffer %02x%02x %02x%02x %02x%02x %02x%02x\n",
+                        hi.touch_down ? "down" : "up", hi.touch_x, hi.touch_y, arm7_spi_tp_auto_active(),
+                        b[1], b[0], b[3], b[2], b[5], b[4], b[7], b[6]);
+                logged++;
+            }
+            was_down = hi.touch_down;
         }
         frontend_pace();
         platform_inhibit_irq--;
@@ -1082,8 +1093,11 @@ static void vblank(CPU *c) {
      * kein Debug-Knopf, Stift nicht unten, Klappe offen) */
     {
         uint8_t *xy = ptr(HW_BUTTON_XY_BUF);
-        /* BISR: Bit 6 = Stift unten (0 = gedrückt, 1 = oben, wie auf der Hardware) */
-        uint16_t xyv = (uint16_t)((keys_xy & ~0x0040u) | (arm7_spi_input()->touch_down ? 0 : 0x0040u));
+        /* BISR: only X/Y (bits 10/11), Debug (13) and the lid (15) belong here, exactly as
+         * the NitroSDK ARM7 writes it (pad_xyButton.c). The game reads KEYINPUT | this word,
+         * so any bit 0-9 here hides a button: an earlier BISR "pen up" bit 6 blocked Up,
+         * and while touching it reported Up as held. */
+        uint16_t xyv = (uint16_t)(keys_xy & 0x0c00u);
         xy[0] = (uint8_t)xyv; xy[1] = (uint8_t)(xyv >> 8);
         /* ARM7-Ersatz: VBlank-Zähler im Systembereich (0x027FFC3C). Die Frame-Funktion
          * 0x01ff8d18 ruft daraus pro vergangenem Frame die Sound-Verwaltung (NNS) auf. */
@@ -1458,7 +1472,8 @@ static void boot_entry(CPU *c, void *arg) {
  *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
  *                         standardmaessig nach <extract>/../../saves/bis.sav) */
 static int no_save;
-static const char *rom_override;   /* BISR: --rom, the player's ROM where it is (no copy needed) */
+static const char *rom_override;
+static int language_opt = -1;      /* BISR: --language, firmware language code (1 = English ...) */   /* BISR: --rom, the player's ROM where it is (no copy needed) */
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1496,10 +1511,14 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--pad-layout") && i + 1 < argc) { set_option_env("BIS_PAD_LAYOUT", argv[++i]); continue; }
         if (!strcmp(a, "--text-speed") && i + 1 < argc) { set_option_env("BIS_TEXT_SPEED", argv[++i]); continue; }
         if (!strcmp(a, "--layout") && i + 1 < argc) { set_option_env("BIS_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--audio-buffer") && i + 1 < argc) { set_option_env("BIS_AUDIO_BUFFER", argv[++i]); continue; }
+        if (!strcmp(a, "--vsync")) { set_option_env("BIS_VSYNC", "1"); continue; }
+        if (!strcmp(a, "--hide-fps")) { set_option_env("BIS_SHOW_FPS", "0"); continue; }
         if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
         if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--rom") && i + 1 < argc) { rom_override = argv[++i]; continue; }
+        if (!strcmp(a, "--language") && i + 1 < argc) { language_opt = arm7_spi_language_code(argv[++i]); continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
     }
@@ -1609,9 +1628,10 @@ int main(int argc, char **argv) {
     wr32(0x027ffc00u + 0x388 + 4, 0xffffffffu);
     HLE(SIMULIERT, "ARM7: alle PXI-Kanaele als bereit gemeldet (ohne echte Gegenstelle)");
     set_io16(0x130, 0x03ff);
-    wr16(HW_BUTTON_XY_BUF, keys_xy | 0x0040u);   /* BISR: Stift oben */
+    wr16(HW_BUTTON_XY_BUF, keys_xy & 0x0c00u);   /* BISR: X/Y not pressed (active-low), no other bits */
     arm7_spi_reset();
-    arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */   /* X/Y nicht gedrückt (aktiv-niedrig) */
+    arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */
+    if (language_opt >= 0) arm7_spi_set_language(language_opt);   /* BISR: --language */
     script_load();
 
     printf("Funktionen: %u, Frame-Limit %llu, Budget %llu Mio. Speicherzugriffe\n",

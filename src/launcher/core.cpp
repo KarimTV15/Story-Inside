@@ -147,7 +147,7 @@ BuildCheck check_build(const fs::path& work, std::string_view rom_sha1, bool ver
     }
     if (std::atoi(get("format").c_str()) < kBuildFormat) {
         r.status = BuildStatus::Incomplete;
-        r.detail = "Made by an older BISR whose game program could not start. Click BUILD GAME again.";
+        r.detail = "Made by an older BISR; its game program does not understand the current settings. Click BUILD GAME again.";
         return r;
     }
     if (get("bisr") != kVersion) {
@@ -243,6 +243,16 @@ const std::vector<Setting>& settings_schema() {
          {{"hold", "Hold"}, {"toggle", "Toggle"}}},
         {"pad_layout", "Controller buttons", "Position: like the DS (Xbox B = DS A). Label: by printed name.",
          {{"position", "By position"}, {"label", "By label"}}},
+        {"language", "Language", "Game language (European version). Takes effect when the game starts.",
+         {{"english", "English"}, {"french", "Fran\xC3\xA7" "ais"}, {"german", "Deutsch"}, {"italian", "Italiano"},
+          {"spanish", "Espa\xC3\xB1" "ol"}}},
+        {"vsync", "VSync", "Sync the picture to the monitor (no tearing). Off: paced by the sound.",
+         {{"0", "Off"}, {"1", "On"}}},
+        {"show_fps", "Show FPS", "Frame rate in the window title. The game runs at the DS rate (59.8 fps); "
+                                 "Tab (fast forward) runs it faster.",
+         {{"1", "On"}, {"0", "Off"}}},
+        {"audio_buffer", "Sound buffer", "Larger = fewer crackles on a slow PC, slightly more sound delay.",
+         {{"8", "Normal (135 ms)"}, {"5", "Small (85 ms)"}, {"12", "Large (200 ms)"}, {"16", "Very large (270 ms)"}}},
         {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
          {{"2048", "On"}, {"0", "Off"}}},
     };
@@ -303,6 +313,12 @@ std::vector<std::string> Settings::game_args() const {
     a.push_back(get("text_speed"));
     a.emplace_back("--layout");
     a.push_back(get("layout"));
+    a.emplace_back("--language");
+    a.push_back(get("language"));
+    a.emplace_back("--audio-buffer");
+    a.push_back(get("audio_buffer"));
+    if (get("vsync") == "1") a.emplace_back("--vsync");
+    if (get("show_fps") == "0") a.emplace_back("--hide-fps");
     if (get("swap") == "1") a.emplace_back("--swap-screens");
     if (get("integer") == "1") a.emplace_back("--integer-scale");
     if (get("fullscreen") == "1") a.emplace_back("--fullscreen");
