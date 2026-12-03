@@ -81,3 +81,9 @@ id_ed25519*
 
 # --- Cloned reference repositories (tracked only via REFERENCES.md) ---
 references/*/
+
+# Windows package build (scripts/fetch_windows_tools.py, scripts/package_windows.py)
+/build-pkg/
+/dist/
+/pkgtools/
+/tool-cache/

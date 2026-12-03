@@ -117,3 +117,74 @@ jobs:
         run: cmake --build build --config Release --parallel 2
       - name: Unit tests
         run: ctest --test-dir build -C Release --output-on-failure
+
+  windows-package:
+    name: Windows package (BISR-Windows-x64.zip)
+    needs: guard
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Build BISR.exe (static, no DLLs needed)
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DBISR_BUILD_PORT=OFF
+          cmake --build build-pkg --parallel 2 --target BISR bisr_tests
+          ./build-pkg/tests/bisr_tests.exe
+          objdump -p build-pkg/BISR.exe | grep "DLL Name" | tee build-pkg/BISR-dlls.txt
+      - name: Cache downloaded tools
+        uses: actions/cache@v4
+        with:
+          path: tool-cache
+          key: windows-tools-${{ hashFiles('scripts/windows_tools.json') }}
+      - name: Fetch pinned build tools (SHA-256 verified)
+        shell: pwsh
+        run: python scripts/fetch_windows_tools.py --dest pkgtools --cache tool-cache
+      - name: Assemble BISR-Windows-x64.zip
+        shell: pwsh
+        run: python scripts/package_windows.py --launcher build-pkg/BISR.exe --tools pkgtools --out dist
+      - name: Smoke test the package (no ROM)
+        shell: pwsh
+        run: python scripts/smoke_test_package.py dist/BISR-Windows-x64.zip "$env:RUNNER_TEMP/bisr-smoke"
+      - name: Screenshot of the launcher window (synthetic non-game file)
+        if: always()
+        shell: pwsh
+        run: |
+          $app = "$env:RUNNER_TEMP/bisr-smoke/BISR-Windows-x64"
+          if (!(Test-Path "$app/BISR.exe")) { exit 0 }
+          New-Item -ItemType File -Force "$app/portable.txt" | Out-Null
+          $p = Start-Process "$app/BISR.exe" -ArgumentList "`"$env:RUNNER_TEMP/bisr-smoke/synthetic.nds`"" -PassThru
+          Start-Sleep -Seconds 8
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $bmp.Save("dist/launcher-screenshot.png")
+          Stop-Process -Id $p.Id -Force
+      - name: Upload BISR-Windows-x64
+        uses: actions/upload-artifact@v4
+        with:
+          name: BISR-Windows-x64
+          path: |
+            dist/BISR-Windows-x64.zip
+            dist/BISR-Windows-x64.zip.sha256
+            pkgtools/tools/manifest.txt
+            build-pkg/BISR-dlls.txt
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload launcher screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-screenshot
+          path: dist/launcher-screenshot.png
+          if-no-files-found: ignore

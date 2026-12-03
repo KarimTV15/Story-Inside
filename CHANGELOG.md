@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Added (develop) - Windows app
+- `BISR.exe` (Win32, no runtime dependencies): select ROM (file dialog or drag
+  and drop), identification (title, game code, region, revision, size, SHA-1,
+  SHA-256; SUPPORTED / IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM),
+  compatibility list, BUILD GAME with real build stages and log, cancel,
+  hash-keyed build cache with damaged/incomplete detection, PLAY, settings,
+  automatic save backups, log window, portable mode (`portable.txt`).
+- ROM profiles: Europe CLJP rev 0 (playable), USA CLJE (recognised, not
+  buildable yet: no recompiler profile), Japan, Korea. SHA-256 implementation.
+- `scripts/windows_tools.json` + `fetch_windows_tools.py`: pinned dsd 0.12.1,
+  Ninja 1.13.2, w64devkit 2.11.0 (GCC 16.2.0), SDL 3.4.20, Python 3.12.10,
+  each download checked against SHA-256.
+- `scripts/package_windows.py` builds `BISR-Windows-x64.zip`;
+  `smoke_test_package.py` checks it in CI (self-test, tools start, bundled GCC
+  builds the runtime, build script rejects a non-game ROM).
+- `setup_game.py --work`: everything made from the ROM goes to a separate
+  folder (default `%LOCALAPPDATA%\BISR`), `stage` lines, `bisr_build.json`;
+  a half-finished extraction is redone instead of reused.
+- Fast forward (Tab, hold or toggle, 2-4x; game logic runs every frame,
+  drawing and sound are skipped) and a volume setting.
+
+### Fixed (develop)
+- `gen_ninja.py`: paths with spaces broke compilation.
+
 ### Added (develop)
 - `port/`: bis-recomp imported from DenisTRW/bis-recomp@ac5c1da (GPL-3.0).
 - Touch screen: ARM7 auto-sampling with per-frame samples, firmware touch

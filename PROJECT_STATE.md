@@ -25,6 +25,25 @@ commit as the work it describes, so it cannot name its own hash.
 | CI VERIFIED | `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
+## Windows app status (BISR.exe)
+
+| Step | Status |
+|---|---|
+| Launcher implemented | Yes: `src/launcher/` (`core.cpp` logic, `win32_main.cpp` window) |
+| Launcher built | Cross-compiled with MinGW (warnings as errors) in the dev container; CI job *Windows package* builds it on Windows - see CI row below |
+| Launcher window seen | Not yet: Wine crashes in the dev container; CI uploads a screenshot artifact (`launcher-screenshot`) |
+| ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
+| Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
+| Bundled toolchain works | CI smoke test (bundled GCC + SDL3 compile and link the full runtime against ROM-free stubs; tools start) - see CI row |
+| ROM extraction tested | **No** (needs the ROM) |
+| Native code generation tested | **No** (needs the ROM) |
+| Native compilation tested | Only the ROM-free runtime part (CI). Generated game code: **no** |
+| Game boot tested | **No** - not by BISR |
+| Gameplay tested | **No** |
+| EU compatibility tested | **No** (profile from upstream, upstream reports boot to field) |
+| USA compatibility tested | **No**: recognised only, no recompiler profile |
+| Artifact | `BISR-Windows-x64.zip` from the *Windows package* CI job (artifact `BISR-Windows-x64`); local test build: 99.7 MiB, 5794 files |
+
 ## What works, and how it is verified
 
 | Item | Verified how |
@@ -35,10 +54,13 @@ commit as the work it describes, so it cannot name its own hash.
 | Touch screen: calibration + auto-sampling | Unit tests modelled on the NitroSDK protocol; **untested in game** |
 | Microphone protocol | Unit tests; **untested in game** |
 | Power management (PM) channel | Unit tests; **untested in game** |
-| Save file: write, verify, flush, reload in a new process | Unit test through the ARM7 card protocol; default save path checked with the ROM-free binary; **in-game save/load untested** |
-| Soft reset restarts the program with the same arguments | Unit test (real re-exec on Linux/macOS, `_spawnv` on Windows); **untested in game** |
-| Controller mapping | Unit tests; SDL3 frontend links; **untested with a real controller** |
-| `bisr-rominfo` (header, SHA-1, CRC32, verdict for CLJP rev 0) | Unit tests (FIPS/CRC test vectors), synthetic ROM |
+| Save file: write, verify, flush, reload in a new process | Unit test through the ARM7 card protocol; **in-game save/load untested** |
+| Save backups by the launcher | Unit test (duplicates skipped, newest 10 kept) |
+| Soft reset restarts the program with the same arguments | Unit test; **untested in game** |
+| Controller mapping | Unit tests; **untested with a real controller** |
+| Fast forward, volume | Compiles and links (CI); **untested in game** |
+| Faster text | **Not implemented**: needs the BIS message-reveal routine, which can only be located and checked with the ROM |
+| Screen layouts (horizontal, single screen, swap) | **Not implemented** yet (vertical layout, fullscreen, resizing, sharp/smooth filter exist) |
 
 ## Gameplay milestone
 
@@ -54,12 +76,13 @@ Europe `CLJP` revision 0, 134217728 bytes, SHA-1
 
 ## Outstanding
 
-- A Windows tool setup script (downloading w64devkit, Ninja, dsd, SDL3 into
-  `port/tools`) was not written: the exact release assets and the dsd
-  version that matches `port/config/eur` could not be verified from the dev
-  environment.
+- dsd 0.12.1 is the newest release; that it reads `port/config/eur` exactly
+  as the upstream author's dsd did is only confirmed once a build with the
+  ROM succeeds (running dsd in the dev container was not permitted).
+- Installer (`BISR-Setup-x64.exe`): not made; the portable zip comes first.
 
-- **Play test on Windows with the real ROM** (owner): verify touch, mic,
+- **Play test on Windows with the real ROM** (owner): run BISR.exe, build,
+  play; send the build log / game.log: verify touch, mic,
   controller; find what breaks in battles, saving and progression.
 - Battles: not verified upstream or here. No static evidence of a specific
   blocker yet; needs the play test or headless runs with a ROM.

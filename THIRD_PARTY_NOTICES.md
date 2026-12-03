@@ -15,6 +15,13 @@ kept at `port/LICENSE` and its own notices at `port/THIRD_PARTY_NOTICES.md`.
 
 ## Build/runtime dependencies (not committed)
 
+`BISR-Windows-x64.zip` contains these programs unchanged (w64devkit without its
+Vim, CMake, GDB, Fortran and 32-bit parts). Versions, download locations and
+SHA-256 hashes are pinned in `scripts/windows_tools.json`; every file's hash is
+listed in the package's `tools/manifest.txt`. License texts are in the
+package's `licenses/` folder. The complete GCC/binutils sources are available
+from the w64devkit release named in `scripts/windows_tools.json`.
+
 | Program | Used for | License |
 |---|---|---|
 | SDL 3 | window, audio, input, gamepad | zlib |

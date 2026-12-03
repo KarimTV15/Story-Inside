@@ -42,11 +42,21 @@ static SDL_Gamepad *pads[MAX_PADS];
 
 #define FRAME_NS 16715000ull   /* DS: 59,826 Bilder/s */
 
+/* BISR: fast forward. Tab held (BIS_FF_MODE=hold, default) or toggled (BIS_FF_MODE=toggle)
+ * runs the game BIS_FF_SPEED (2..4, default 3) times as fast: frames are paced by the clock
+ * instead of the sound card, only every n-th frame is drawn, and the sound of the skipped
+ * frames is dropped so audio does not lag behind afterwards. Game logic still runs every
+ * frame, so timing inside the game stays exact. */
+static int ff_speed = 3, ff_toggle_mode, ff_toggled, ff_active;
+static uint64_t ff_frame;
+
 /* Einstellungen vom Launcher (Umgebungsvariablen):
  *   BIS_SCALE=1..4      Fenstergröße als Vielfaches von 256x384 (Standard 2, passt sich dem Bildschirm an)
  *   BIS_FULLSCREEN=1    im Vollbild starten
  *   BIS_FILTER=smooth   weiche statt scharfer Pixel
- *   BIS_MUTE=1          ohne Ton */
+ *   BIS_MUTE=1          ohne Ton
+ *   BIS_VOLUME=0..100   BISR: Lautstaerke in Prozent (Standard 100)
+ *   BIS_FF_SPEED=2..4, BIS_FF_MODE=hold|toggle   BISR: Vorspulen mit Tab */
 static int env_int(const char *name, int def) {
     const char *s = SDL_getenv(name);
     return s && *s ? SDL_atoi(s) : def;
@@ -62,8 +72,21 @@ int frontend_init(void) {
     if (!env_int("BIS_MUTE", 0) && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 32728 };
         audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-        if (audio) SDL_ResumeAudioStreamDevice(audio);
+        if (audio) {
+            int vol = env_int("BIS_VOLUME", 100);   /* BISR */
+            if (vol < 0) vol = 0;
+            if (vol > 100) vol = 100;
+            SDL_SetAudioStreamGain(audio, (float)vol / 100.0f);
+            SDL_ResumeAudioStreamDevice(audio);
+        }
         else fprintf(stderr, "Ton: %s\n", SDL_GetError());
+    }
+    ff_speed = env_int("BIS_FF_SPEED", 3);
+    if (ff_speed < 2) ff_speed = 2;
+    if (ff_speed > 4) ff_speed = 4;
+    {
+        const char *m = SDL_getenv("BIS_FF_MODE");
+        ff_toggle_mode = m && SDL_strcasecmp(m, "toggle") == 0;
     }
     int scale = env_int("BIS_SCALE", 2);
     if (scale < 1) scale = 1;
@@ -89,6 +112,12 @@ int frontend_init(void) {
 }
 
 void frontend_present(const uint32_t *top, const uint32_t *bottom) {
+    if (ff_active && (++ff_frame % (uint64_t)ff_speed) != 0) {   /* BISR: skipped while fast forwarding */
+        static int16_t drop[4096 * 2];
+        sound_take_samples(drop, 4096);
+        fps_frames++;
+        return;
+    }
     void *pixels;
     int pitch;
     if (SDL_LockTexture(tex, NULL, &pixels, &pitch)) {
@@ -116,6 +145,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
     {
         static int16_t buf[4096 * 2];
         int n = sound_take_samples(buf, 4096);
+        if (ff_active) n = 0;   /* BISR: no sped-up sound while fast forwarding */
         if (audio && n && SDL_GetAudioStreamQueued(audio) < 32728 * 4 / 3)   /* Notbremse: > 330 ms */
             SDL_PutAudioStreamData(audio, buf, n * 4);
     }
@@ -125,8 +155,8 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
     uint64_t now = SDL_GetTicksNS();
     if (now - fps_t0 >= 1000000000ull) {
         char title[160];
-        SDL_snprintf(title, sizeof title, "Mario & Luigi: Bowser's Inside Story - PC (prototype) - %.1f fps",
-                     (double)fps_frames * 1e9 / (double)(now - fps_t0));
+        SDL_snprintf(title, sizeof title, "Mario & Luigi: Bowser's Inside Story - PC (prototype) - %.1f fps%s",
+                     (double)fps_frames * 1e9 / (double)(now - fps_t0), ff_active ? " - fast forward" : "");
         SDL_SetWindowTitle(win, title);
         fps_t0 = now;
         fps_frames = 0;
@@ -179,6 +209,7 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
         if (e.type == SDL_EVENT_QUIT) return 0;
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.scancode == SDL_SCANCODE_ESCAPE) return 0;
+            if (e.key.scancode == SDL_SCANCODE_TAB && ff_toggle_mode) ff_toggled = !ff_toggled;
             if (e.key.scancode == SDL_SCANCODE_F11)
                 SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
         }
@@ -194,6 +225,7 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
         if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) mouse_touching = 0;
     }
     const bool *k = SDL_GetKeyboardState(NULL);
+    ff_active = ff_toggle_mode ? ff_toggled : k[SDL_SCANCODE_TAB];
     uint16_t pressed = 0;
     if (k[SDL_SCANCODE_K]) pressed |= DS_A;
     if (k[SDL_SCANCODE_J]) pressed |= DS_B;
@@ -280,6 +312,13 @@ void frontend_wait_close(const char *reason) {
 #define AUDIO_TARGET_BYTES (32728 * 4 * 5 / 60)
 
 void frontend_pace(void) {
+    if (ff_active) {   /* BISR: clock pacing at n times the DS frame rate */
+        next_frame_ns += FRAME_NS / (uint64_t)ff_speed;
+        uint64_t now = SDL_GetTicksNS();
+        if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
+        else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
+        return;
+    }
     if (audio) {
         uint64_t t0 = SDL_GetTicksNS();
         while (SDL_GetAudioStreamQueued(audio) > AUDIO_TARGET_BYTES && SDL_GetTicksNS() - t0 < 100000000ull)

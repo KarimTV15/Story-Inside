@@ -32,9 +32,27 @@ add_library(bisr_rom
     src/rom/crc16.cpp
     src/rom/nds_header.cpp
     src/rom/hash.cpp
-    src/rom/supported.cpp)
+    src/rom/supported.cpp
+    src/rom/profiles.cpp)
 target_include_directories(bisr_rom PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 bisr_set_warnings(bisr_rom)
+
+# --- Launcher logic (no UI; unit-tested everywhere) and the Windows launcher BISR.exe ---
+add_library(bisr_launcher_core src/launcher/core.cpp)
+target_link_libraries(bisr_launcher_core PUBLIC bisr_rom)
+bisr_set_warnings(bisr_launcher_core)
+
+if(WIN32)
+    add_executable(BISR WIN32 src/launcher/win32_main.cpp src/launcher/bisr.rc)
+    target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid)
+    target_compile_definitions(BISR PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    if(MINGW)
+        target_link_options(BISR PRIVATE -municode -static)
+    elseif(MSVC)
+        target_link_options(BISR PRIVATE /MANIFEST:NO)   # bisr.rc embeds bisr.manifest
+    endif()
+    bisr_set_warnings(BISR)
+endif()
 
 if(BISR_BUILD_TOOLS)
     add_executable(bisr-rominfo tools/bisr-rominfo/main.cpp)

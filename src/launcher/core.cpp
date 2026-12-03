@@ -1,0 +1,420 @@
+#include "bisr/launcher/core.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
+#include "bisr/rom/hash.h"
+
+namespace bisr::launcher {
+
+// ---------------------------------------------------------------- folders
+
+Paths resolve_paths(const fs::path& install, const std::optional<fs::path>& local_app_data) {
+    Paths p;
+    p.install = install;
+    std::error_code ec;
+    if (fs::exists(install / "portable.txt", ec) || !local_app_data) {
+        p.portable = true;
+        p.data = install / "data";
+    } else {
+        p.data = *local_app_data / "BISR";
+    }
+    return p;
+}
+
+fs::path Paths::work_for(std::string_view profile, std::string_view rom_sha1) const {
+    std::string name(profile);
+    name += '-';
+    name += std::string(rom_sha1.substr(0, 12));
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return data / "builds" / name;
+}
+
+fs::path Paths::saves_for(std::string_view profile) const { return data / "saves" / std::string(profile); }
+
+// ---------------------------------------------------------------- build cache
+
+std::map<std::string, std::string> parse_flat_json(std::string_view t) {
+    std::map<std::string, std::string> out;
+    std::size_t i = 0;
+    auto skip_ws = [&] { while (i < t.size() && std::isspace(static_cast<unsigned char>(t[i]))) ++i; };
+    auto read_string = [&](std::string& s) {
+        // at the opening quote
+        ++i;
+        while (i < t.size() && t[i] != '"') {
+            if (t[i] == '\\' && i + 1 < t.size()) {
+                ++i;
+                const char c = t[i];
+                s += c == 'n' ? '\n' : c == 't' ? '\t' : c;
+            } else {
+                s += t[i];
+            }
+            ++i;
+        }
+        ++i;
+    };
+    while (i < t.size()) {
+        const auto q = t.find('"', i);
+        if (q == std::string_view::npos) break;
+        i = q;
+        std::string key;
+        read_string(key);
+        skip_ws();
+        if (i >= t.size() || t[i] != ':') continue;
+        ++i;
+        skip_ws();
+        std::string value;
+        if (i < t.size() && t[i] == '"') {
+            read_string(value);
+        } else {
+            while (i < t.size() && t[i] != ',' && t[i] != '}' && t[i] != '\n') value += t[i++];
+            while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+        }
+        out[key] = value;
+    }
+    return out;
+}
+
+std::string file_sha256(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    rom::Sha256 h;
+    std::vector<std::uint8_t> buf(1u << 20);
+    while (f) {
+        f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+        const auto n = static_cast<std::size_t>(f.gcount());
+        if (n == 0) break;
+        h.update({buf.data(), n});
+    }
+    return rom::to_hex(h.finish());
+}
+
+namespace {
+std::string upper(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    return s;
+}
+std::string read_file(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+} // namespace
+
+BuildCheck check_build(const fs::path& work, std::string_view rom_sha1, bool verify_hash) {
+    BuildCheck r;
+    std::error_code ec;
+    if (!fs::exists(work, ec)) {
+        r.detail = "Not built yet.";
+        return r;
+    }
+    const auto info_path = work / "bisr_build.json";
+    if (!fs::exists(info_path, ec)) {
+        r.status = BuildStatus::Incomplete;
+        r.detail = "A previous build did not finish. Build again.";
+        return r;
+    }
+    const auto info = parse_flat_json(read_file(info_path));
+    auto get = [&](const char* k) {
+        auto it = info.find(k);
+        return it == info.end() ? std::string() : it->second;
+    };
+    r.exe = work / fs::path(get("exe").empty() ? "build/pc/bis_pc.exe" : get("exe"));
+    r.extract = work / fs::path(get("extract").empty() ? "extract/eur" : get("extract"));
+    if (upper(get("rom_sha1")) != upper(std::string(rom_sha1))) {
+        r.status = BuildStatus::Damaged;
+        r.detail = "The build belongs to a different ROM. Build again.";
+        return r;
+    }
+    if (!fs::exists(r.exe, ec) || !fs::exists(r.exe.parent_path() / "SDL3.dll", ec)) {
+        r.status = BuildStatus::Damaged;
+        r.detail = "The game program is missing. Build again.";
+        return r;
+    }
+    if (!fs::exists(r.extract / "arm9" / "arm9.bin", ec)) {
+        r.status = BuildStatus::Damaged;
+        r.detail = "The extracted game data is missing. Build again.";
+        return r;
+    }
+    if (verify_hash && upper(get("exe_sha256")) != file_sha256(r.exe)) {
+        r.status = BuildStatus::Damaged;
+        r.detail = "The game program was changed or damaged. Build again.";
+        return r;
+    }
+    if (get("bisr") != kVersion) {
+        r.status = BuildStatus::Outdated;
+        r.detail = "Built by another BISR version (" + (get("bisr").empty() ? std::string("unknown") : get("bisr")) +
+                   "). It can be played; building again is recommended.";
+        return r;
+    }
+    r.status = BuildStatus::Ready;
+    r.detail = "Ready to play.";
+    return r;
+}
+
+const char* to_string(BuildStatus s) {
+    switch (s) {
+    case BuildStatus::None: return "Not built";
+    case BuildStatus::Incomplete: return "Incomplete";
+    case BuildStatus::Damaged: return "Damaged";
+    case BuildStatus::Outdated: return "Built (older version)";
+    case BuildStatus::Ready: return "Ready";
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------- build steps
+
+const std::vector<Stage>& build_stages() {
+    static const std::vector<Stage> s{
+        {"verify", "ROM verification"},
+        {"tools", "Toolchain verification"},
+        {"extract", "Extraction"},
+        {"disasm", "Disassembly"},
+        {"recomp", "Recompilation (ARM to C)"},
+        {"compile", "Native compilation"},
+        {"link", "Linking"},
+        {"check", "Verification"},
+    };
+    return s;
+}
+
+int stage_index(std::string_view id) {
+    const auto& s = build_stages();
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i].id == id) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+SetupEvent parse_setup_line(std::string_view line) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.remove_suffix(1);
+    SetupEvent e;
+    e.text = std::string(line);
+    if (line.rfind("stage ", 0) == 0) {
+        e.kind = SetupEvent::Stage;
+        e.stage = std::string(line.substr(6));
+    } else if (line.rfind("progress ", 0) == 0) {
+        const auto rest = line.substr(9);
+        const auto sp = rest.find(' ');
+        try {
+            e.value = std::stod(std::string(rest.substr(0, sp)));
+            e.kind = SetupEvent::Progress;
+            e.text = sp == std::string_view::npos ? std::string() : std::string(rest.substr(sp + 1));
+        } catch (...) {
+            e.kind = SetupEvent::Text;
+        }
+    } else if (line.rfind("error: ", 0) == 0) {
+        e.kind = SetupEvent::Error;
+        e.text = std::string(line.substr(7));
+    }
+    return e;
+}
+
+// ---------------------------------------------------------------- settings
+
+const std::vector<Setting>& settings_schema() {
+    static const std::vector<Setting> s{
+        {"scale", "Window size", "Initial size; reduced automatically if it does not fit the screen.",
+         {{"2", "2x"}, {"1", "1x"}, {"3", "3x"}, {"4", "4x"}}},
+        {"fullscreen", "Start in fullscreen", "F11 switches while playing.", {{"0", "Off"}, {"1", "On"}}},
+        {"filter", "Pixel filter", "Sharp keeps the original pixels.", {{"sharp", "Sharp"}, {"smooth", "Smooth"}}},
+        {"volume", "Volume", "Sound volume.",
+         {{"100", "100 %"}, {"80", "80 %"}, {"60", "60 %"}, {"40", "40 %"}, {"20", "20 %"}, {"0", "Muted"}}},
+        {"ff_speed", "Fast forward speed", "Hold Tab while playing.", {{"3", "3x"}, {"2", "2x"}, {"4", "4x"}}},
+        {"ff_mode", "Fast forward key", "Hold Tab, or press Tab to switch on and off.",
+         {{"hold", "Hold"}, {"toggle", "Toggle"}}},
+        {"pad_layout", "Controller buttons", "Position: like the DS (Xbox B = DS A). Label: by printed name.",
+         {{"position", "By position"}, {"label", "By label"}}},
+        {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
+         {{"2048", "On"}, {"0", "Off"}}},
+    };
+    return s;
+}
+
+namespace {
+const Setting* find_setting(std::string_view key) {
+    for (const auto& s : settings_schema()) {
+        if (s.key == key) return &s;
+    }
+    return nullptr;
+}
+} // namespace
+
+std::string Settings::get(std::string_view key) const {
+    if (auto it = values_.find(key); it != values_.end()) return it->second;
+    const auto* s = find_setting(key);
+    return s && !s->choices.empty() ? std::string(s->choices.front().first) : std::string();
+}
+
+void Settings::set(std::string_view key, std::string_view value) {
+    const auto* s = find_setting(key);
+    if (!s) return;
+    for (const auto& c : s->choices) {
+        if (c.first == value) {
+            values_[std::string(key)] = std::string(value);
+            return;
+        }
+    }
+}
+
+std::string Settings::to_ini() const {
+    std::string out = "# BISR settings\n";
+    for (const auto& s : settings_schema()) out += std::string(s.key) + "=" + get(s.key) + "\n";
+    return out;
+}
+
+Settings Settings::from_ini(std::string_view text) {
+    Settings st;
+    std::istringstream in{std::string(text)};
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        st.set(line.substr(0, eq), line.substr(eq + 1));
+    }
+    return st;
+}
+
+std::vector<std::string> Settings::game_args() const {
+    std::vector<std::string> a{"--scale", get("scale"), "--filter", get("filter"), "--volume", get("volume"),
+                               "--ff-speed", get("ff_speed"), "--ff-mode", get("ff_mode"),
+                               "--pad-layout", get("pad_layout"), "--card-delay", get("card_delay")};
+    if (get("fullscreen") == "1") a.emplace_back("--fullscreen");
+    return a;
+}
+
+std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& save_file, const Settings& s) {
+    std::vector<std::string> a{path_utf8(build.extract), "--save", path_utf8(save_file)};
+    for (auto& x : s.game_args()) a.push_back(std::move(x));
+    return a;
+}
+
+// ---------------------------------------------------------------- tools
+
+std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes) {
+    std::vector<ToolCheck> out;
+    std::error_code ec;
+    auto need = [&](const std::string& name, const fs::path& p) {
+        ToolCheck c{name, fs::exists(install / p, ec), {}};
+        c.detail = c.ok ? p.generic_string() : "missing: " + p.generic_string();
+        out.push_back(std::move(c));
+    };
+    need("Recompiler", "recomp/setup_game.py");
+    need("Recompiler profile (Europe)", "config/eur/arm9/config.yaml");
+    need("Python", "tools/python/python.exe");
+    need("dsd", "tools/dsd.exe");
+    need("Ninja", "tools/ninja.exe");
+    need("GCC (w64devkit)", "tools/w64devkit/bin/gcc.exe");
+    bool sdl = false;
+    if (fs::exists(install / "tools", ec)) {
+        for (const auto& d : fs::directory_iterator(install / "tools", ec)) {
+            if (d.path().filename().string().rfind("SDL3-", 0) == 0 &&
+                fs::exists(d.path() / "x86_64-w64-mingw32" / "include" / "SDL3" / "SDL.h", ec)) {
+                sdl = true;
+            }
+        }
+    }
+    out.push_back({"SDL3 (MinGW)", sdl, sdl ? "tools/SDL3-*" : "missing: tools/SDL3-*/x86_64-w64-mingw32"});
+
+    const auto manifest = install / "tools" / "manifest.txt";
+    if (fs::exists(manifest, ec)) {
+        std::istringstream in(read_file(manifest));
+        std::string line;
+        std::size_t files = 0, missing = 0, bad = 0;
+        std::string first_problem;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.size() < 67 || line[0] == '#') continue;
+            const std::string hash = line.substr(0, 64);
+            const fs::path rel = utf8_path(line.substr(66));
+            ++files;
+            const auto p = install / rel;
+            if (!fs::exists(p, ec)) {
+                ++missing;
+                if (first_problem.empty()) first_problem = "missing " + path_utf8(rel);
+            } else if (verify_hashes && upper(hash) != file_sha256(p)) {
+                ++bad;
+                if (first_problem.empty()) first_problem = "changed " + path_utf8(rel);
+            }
+        }
+        ToolCheck c{"Bundled files", missing == 0 && bad == 0 && files > 0, {}};
+        c.detail = std::to_string(files) + " files" + (verify_hashes ? ", hashes checked" : "") +
+                   (first_problem.empty() ? "" : "; " + std::to_string(missing) + " missing, " +
+                                                     std::to_string(bad) + " changed (" + first_problem + ")");
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+bool all_ok(const std::vector<ToolCheck>& checks) {
+    return std::all_of(checks.begin(), checks.end(), [](const ToolCheck& c) { return c.ok; });
+}
+
+// ---------------------------------------------------------------- saves
+
+fs::path backup_save(const fs::path& save_file, std::string_view stamp, std::size_t keep) {
+    std::error_code ec;
+    if (!fs::exists(save_file, ec) || fs::file_size(save_file, ec) == 0) return {};
+    const auto dir = save_file.parent_path() / "backups";
+    fs::create_directories(dir, ec);
+    std::vector<fs::path> existing;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        if (e.path().extension() == ".sav") existing.push_back(e.path());
+    }
+    std::sort(existing.begin(), existing.end());
+    const std::string current = read_file(save_file);
+    if (!existing.empty() && read_file(existing.back()) == current) return {};
+    const auto target = dir / ("bis-" + std::string(stamp) + ".sav");
+    const auto tmp = dir / ("bis-" + std::string(stamp) + ".tmp");
+    {
+        std::ofstream o(tmp, std::ios::binary);
+        o.write(current.data(), static_cast<std::streamsize>(current.size()));
+        if (!o) return {};
+    }
+    fs::rename(tmp, target, ec);
+    if (ec) return {};
+    existing.push_back(target);
+    std::sort(existing.begin(), existing.end());
+    while (existing.size() > keep) {
+        fs::remove(existing.front(), ec);
+        existing.erase(existing.begin());
+    }
+    return target;
+}
+
+std::string path_utf8(const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
+fs::path utf8_path(std::string_view s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+std::string quote_windows_arg(std::string_view arg) {
+    if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string_view::npos) return std::string(arg);
+    std::string out = "\"";
+    std::size_t backslashes = 0;
+    for (char c : arg) {
+        if (c == '\\') {
+            ++backslashes;
+        } else if (c == '"') {
+            out.append(backslashes * 2 + 1, '\\');
+            out += '"';
+            backslashes = 0;
+        } else {
+            out.append(backslashes, '\\');
+            out += c;
+            backslashes = 0;
+        }
+    }
+    out.append(backslashes * 2, '\\');
+    out += '"';
+    return out;
+}
+
+} // namespace bisr::launcher

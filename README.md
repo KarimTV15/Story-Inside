@@ -22,12 +22,14 @@ never committed or distributed. Not affiliated with or endorsed by Nintendo.
 
 ## Getting started (Windows)
 
-See **[docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md)**:
+**Preview.** Download `BISR-Windows-x64.zip` (CI artifact of the `windows-package`
+job, later a GitHub pre-release), extract it, double-click **BISR.exe**, then:
+**Select ROM** → **Build game** (a few minutes, once) → **Play**. The zip contains the
+build tools (pinned, SHA-256 verified); nothing else needs installing.
 
-1. Check your ROM: only the European `CLJP` revision 0 (SHA-1
-   `5F35BFBF79A0947740795DD770D99E8EEA3AC85E`) works.
-2. Put the tools in `port\tools\`, your ROM at `port\orig\baserom.nds`, extract it.
-3. Run `port\recomp\runtime\run_pc.bat`.
+Only the European `CLJP` revision 0 (SHA-1 `5F35BFBF79A0947740795DD770D99E8EEA3AC85E`)
+can be built. The USA version is recognised but not supported yet. Details, the manual
+build and controls: **[docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md)**.
 
 Controls: keyboard, mouse as the stylus, M to blow into the microphone, and any
 SDL3 gamepad (right stick moves a stylus cursor).
@@ -43,6 +45,9 @@ SDL3 gamepad (right stick moves a stylus cursor).
 | Save file | Only with `--save`; BISLauncher and `run_pc.bat` did not pass it | Always kept in `port/saves/bis.sav` |
 | Controller | Keyboard only | SDL3 gamepads, hot-plug, position or label layout |
 | Platforms | Windows only (Windows fibers) | Runtime also builds and runs its tests on Linux and macOS |
+| Windows app | WPF launcher that starts a build made by hand | `BISR.exe`: pick ROM, identify (SHA-1/SHA-256, profiles), build, play; build cache, logs, settings, save backups |
+| Build tools | Placed in `tools\` by hand | Bundled in the zip, pinned versions, SHA-256 checked when downloaded and by BISR.exe |
+| Fast forward / volume | – | Tab (hold or toggle, 2–4×), volume setting |
 | CI | none | Windows (MinGW + SDL3 and MSVC), Linux, macOS; ROM-free link checks of the full runtime |
 
 ## Developer build (no ROM needed)

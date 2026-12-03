@@ -19,7 +19,27 @@ The USA version (`CLJE`), the Japanese version, other revisions and trimmed
 dumps do not work. The recompiler's configuration (`port/config/eur`) describes
 exactly this binary.
 
-## 2. Checking your ROM
+## 2. Easiest: BISR.exe (preview)
+
+1. Get `BISR-Windows-x64.zip` (GitHub Actions run of this repository, job
+   *Windows package*, artifact `BISR-Windows-x64`; it contains the zip and its
+   `.sha256`). Extract it to a folder you can write to.
+2. Double-click `BISR.exe`, click **SELECT ROM** (or drop the `.nds` file on the
+   window). BISR shows game, region, revision, game code, size, SHA-1, SHA-256 and
+   one of SUPPORTED / IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM.
+3. **BUILD GAME** runs the stages below with the bundled tools; the log is in
+   `%LOCALAPPDATA%\BISR\logs\build-*.log`.
+4. **PLAY**. Saves: `%LOCALAPPDATA%\BISR\saves\eur\bis.sav`, with up to 10
+   automatic backups in `backups\` (made each time you click PLAY).
+
+With a file `portable.txt` next to `BISR.exe`, everything goes to `data\` next
+to it instead. `BISR.exe --selftest-full` checks every bundled file against
+`tools\manifest.txt`.
+
+Please report: the build log if a build fails, `logs\game.log` and the scene
+you reached if the game stops. They contain paths and hashes, no game data.
+
+## 3. Checking your ROM by hand
 
 ### Quickest: PowerShell, nothing to build
 
@@ -61,7 +81,7 @@ Without CMake, using the w64devkit compiler the game build needs anyway
 (`port\tools\w64devkit`), from the repository root:
 
 ```bat
-port\tools\w64devkit\bin\g++.exe -std=c++20 -O2 -I include src\rom\crc16.cpp src\rom\nds_header.cpp src\rom\hash.cpp src\rom\supported.cpp tools\bisr-rominfo\main.cpp -o bisr-rominfo.exe
+port\tools\w64devkit\bin\g++.exe -std=c++20 -O2 -I include src\rom\crc16.cpp src\rom\nds_header.cpp src\rom\hash.cpp src\rom\supported.cpp src\rom\profiles.cpp tools\bisr-rominfo\main.cpp -o bisr-rominfo.exe
 ```
 
 ```bat
@@ -71,10 +91,11 @@ bisr-rominfo.exe "C:\path\to\your.nds"
 Expected last line for the right dump:
 
 ```
-Result:         SUPPORTED: Europe CLJP revision 0, verified by SHA-1
+Result:         SUPPORTED
+                Mario & Luigi: Bowser's Inside Story, Europe (CLJP), verified by SHA-1.
 ```
 
-## 3. Building and running the game (Windows)
+## 4. Building by hand (Windows, developers)
 
 The game build is the upstream bis-recomp process, kept unchanged in `port/`.
 It recompiles **your** ROM's code to C on your PC; the result is never
@@ -111,7 +132,7 @@ Then:
 Logs go to the console. Please report which scene you reached and any
 "Stopped:" message shown in the window title.
 
-## 4. Controls
+## 5. Controls
 
 | Input | DS |
 |---|---|
@@ -122,6 +143,7 @@ Logs go to the console. Please report which scene you reached and any
 | Enter / Backspace | Start / Select |
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
+| Tab | Fast forward (hold; "toggle" and 2x/3x/4x in BISR.exe settings) |
 | F11 / Esc | Fullscreen / Quit |
 | L + R + Start + Select | The game's soft reset: the window closes and the game restarts (save is kept) |
 
@@ -140,7 +162,7 @@ Controllers (any SDL3-supported gamepad, plug in any time, up to 4):
 Set the environment variable `BIS_PAD_LAYOUT=label` to map by the printed
 labels instead (Xbox: A = A, B = B, X = X, Y = Y).
 
-## 5. Headless test runs
+## 6. Headless test runs
 
 `port\recomp\runtime\run_boot.bat` runs without a window and writes PNG frames.
 `BIS_INPUT` scripts inputs by frame, for example:

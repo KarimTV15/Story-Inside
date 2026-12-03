@@ -1,0 +1,177 @@
+#include "bisr/launcher/core.h"
+#include "test_framework.h"
+
+#include <fstream>
+
+using namespace bisr::launcher;
+
+namespace {
+
+fs::path fresh_dir(const char* name) {
+    auto d = fs::temp_directory_path() / name;
+    fs::remove_all(d);
+    fs::create_directories(d);
+    return d;
+}
+
+void write(const fs::path& p, const std::string& s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << s;
+}
+
+std::string read(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+
+const std::string kSha = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E";
+
+// A finished build as setup_game.py leaves it (synthetic files, no game content).
+fs::path make_build(const char* name, const std::string& tag) {
+    auto w = fresh_dir(name);
+    write(w / "build/pc/bis_pc.exe", "not a real program");
+    write(w / "build/pc/SDL3.dll", "x");
+    write(w / "extract/eur/arm9/arm9.bin", "x");
+    write(w / "bisr_build.json", "{\n  \"format\": 1,\n  \"bisr\": \"" + tag + "\",\n  \"rom_sha1\": \"" + kSha +
+                                     "\",\n  \"exe\": \"build/pc/bis_pc.exe\",\n  \"exe_sha256\": \"" +
+                                     file_sha256(w / "build/pc/bis_pc.exe") + "\",\n  \"seconds\": 95\n}\n");
+    return w;
+}
+
+} // namespace
+
+TEST_CASE("launcher: portable mode and data folders") {
+    auto inst = fresh_dir("bisr_test_install");
+    auto p = resolve_paths(inst, fs::path("/appdata"));
+    CHECK(!p.portable);
+    CHECK(p.data == fs::path("/appdata") / "BISR");
+    CHECK(p.work_for("eur", kSha) == fs::path("/appdata") / "BISR" / "builds" / "eur-5f35bfbf79a0");
+    CHECK(p.save_file("eur") == fs::path("/appdata") / "BISR" / "saves" / "eur" / "bis.sav");
+    write(inst / "portable.txt", "");
+    auto q = resolve_paths(inst, fs::path("/appdata"));
+    CHECK(q.portable);
+    CHECK(q.data == inst / "data");
+    CHECK(resolve_paths(inst, std::nullopt).portable);
+    fs::remove_all(inst);
+}
+
+TEST_CASE("launcher: flat JSON") {
+    auto m = parse_flat_json("{ \"a\": \"x y\", \"n\": 42 , \"esc\": \"q\\\"q\", \"b\":true}");
+    CHECK(m["a"] == "x y");
+    CHECK(m["n"] == "42");
+    CHECK(m["esc"] == "q\"q");
+    CHECK(m["b"] == "true");
+}
+
+TEST_CASE("launcher: build cache states") {
+    auto none = fs::temp_directory_path() / "bisr_test_no_build";
+    fs::remove_all(none);
+    CHECK(check_build(none, kSha, true).status == BuildStatus::None);
+
+    auto w = make_build("bisr_test_build", std::string(kVersion));
+    auto ok = check_build(w, kSha, true);
+    CHECK(ok.status == BuildStatus::Ready);
+    CHECK(ok.exe == w / "build/pc/bis_pc.exe");
+    CHECK(ok.extract == w / "extract/eur");
+    CHECK(check_build(w, "0000", true).status == BuildStatus::Damaged);   // other ROM
+
+    write(w / "build/pc/bis_pc.exe", "tampered");
+    CHECK(check_build(w, kSha, false).status == BuildStatus::Ready);      // quick check
+    CHECK(check_build(w, kSha, true).status == BuildStatus::Damaged);     // hash check
+
+    fs::remove(w / "bisr_build.json");
+    CHECK(check_build(w, kSha, true).status == BuildStatus::Incomplete);
+    fs::remove_all(w);
+
+    auto old = make_build("bisr_test_build_old", "0.0.1");
+    CHECK(check_build(old, kSha, true).status == BuildStatus::Outdated);
+    fs::remove(old / "extract/eur/arm9/arm9.bin");
+    CHECK(check_build(old, kSha, true).status == BuildStatus::Damaged);
+    fs::remove_all(old);
+}
+
+TEST_CASE("launcher: setup_game.py output lines") {
+    auto s = parse_setup_line("stage compile\r\n");
+    CHECK(s.kind == SetupEvent::Stage);
+    CHECK(s.stage == "compile");
+    CHECK(stage_index("compile") == 5);
+    CHECK(stage_index("nope") == -1);
+    auto p = parse_setup_line("progress 0.55 Compiling (300/600)");
+    CHECK(p.kind == SetupEvent::Progress);
+    CHECK(p.value > 0.549 && p.value < 0.551);
+    CHECK(p.text == "Compiling (300/600)");
+    auto e = parse_setup_line("error: dsd failed (exit 1):");
+    CHECK(e.kind == SetupEvent::Error);
+    CHECK(e.text == "dsd failed (exit 1):");
+    CHECK(parse_setup_line("[12/600] CC main.c").kind == SetupEvent::Text);
+    CHECK(parse_setup_line("progress abc").kind == SetupEvent::Text);
+}
+
+TEST_CASE("launcher: settings round trip and game arguments") {
+    Settings s;
+    CHECK(s.get("scale") == "2");
+    CHECK(s.get("ff_mode") == "hold");
+    s.set("scale", "3");
+    s.set("scale", "99");          // not a choice: ignored
+    s.set("fullscreen", "1");
+    s.set("unknown", "1");
+    CHECK(s.get("scale") == "3");
+    auto t = Settings::from_ini(s.to_ini() + "volume=40\r\nbogus line\n");
+    CHECK(t.get("scale") == "3");
+    CHECK(t.get("volume") == "40");
+    auto a = t.game_args();
+    CHECK(a.back() == "--fullscreen");
+    BuildCheck b;
+    b.extract = "/w/extract/eur";
+    auto pa = play_command_args(b, "/d/bis.sav", t);
+    CHECK(pa[0] == path_utf8(b.extract));
+    CHECK(pa[1] == "--save");
+}
+
+TEST_CASE("launcher: toolchain check with manifest") {
+    auto inst = fresh_dir("bisr_test_tools");
+    auto checks = check_toolchain(inst, false);
+    CHECK(!all_ok(checks));
+    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
+                          "tools/dsd.exe", "tools/ninja.exe", "tools/w64devkit/bin/gcc.exe",
+                          "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
+        write(inst / f, f);
+    }
+    CHECK(all_ok(check_toolchain(inst, true)));
+    write(inst / "tools/manifest.txt", "# test\n" + file_sha256(inst / "tools/dsd.exe") + "  tools/dsd.exe\n");
+    CHECK(all_ok(check_toolchain(inst, true)));
+    write(inst / "tools/dsd.exe", "changed");
+    CHECK(all_ok(check_toolchain(inst, false)));
+    CHECK(!all_ok(check_toolchain(inst, true)));
+    fs::remove(inst / "tools/dsd.exe");
+    CHECK(!all_ok(check_toolchain(inst, false)));
+    fs::remove_all(inst);
+}
+
+TEST_CASE("launcher: save backups skip duplicates and keep the newest") {
+    auto d = fresh_dir("bisr_test_saves");
+    auto save = d / "bis.sav";
+    CHECK(backup_save(save, "20260101-000000").empty());   // nothing to back up
+    write(save, "one");
+    auto b1 = backup_save(save, "20260101-000001", 2);
+    CHECK(!b1.empty());
+    CHECK(read(b1) == "one");
+    CHECK(backup_save(save, "20260101-000002", 2).empty());   // unchanged
+    write(save, "two");
+    CHECK(!backup_save(save, "20260101-000003", 2).empty());
+    write(save, "three");
+    CHECK(!backup_save(save, "20260101-000004", 2).empty());
+    CHECK(!fs::exists(b1));   // pruned
+    std::size_t n = 0;
+    for (const auto& e : fs::directory_iterator(d / "backups")) n += e.path().extension() == ".sav";
+    CHECK(n == 2);
+    fs::remove_all(d);
+}
+
+TEST_CASE("launcher: Windows argument quoting") {
+    CHECK(quote_windows_arg("plain") == "plain");
+    CHECK(quote_windows_arg("") == "\"\"");
+    CHECK(quote_windows_arg("C:\\Program Files\\x") == "\"C:\\Program Files\\x\"");
+    CHECK(quote_windows_arg("a\"b") == "\"a\\\"b\"");
+    CHECK(quote_windows_arg("dir with space\\") == "\"dir with space\\\\\"");
+}

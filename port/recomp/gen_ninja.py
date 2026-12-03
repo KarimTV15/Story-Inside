@@ -7,18 +7,21 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
-opt = sys.argv[2] if len(sys.argv) > 2 else "-O1"
-rc = root / "build" / "recomp"
+opt = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2].startswith("-O") else "-O1"
+# BISR: --work <dir> puts the build next to the generated code in another folder
+work = Path(sys.argv[sys.argv.index("--work") + 1]).resolve() if "--work" in sys.argv else root
+rc = work / "build" / "recomp"
 inc = root / "recomp" / "include"
 gcc = root / "tools" / "w64devkit" / "bin" / "gcc.exe"
 
 def esc(p):
     return str(p).replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
 
+# BISR: quoted, so folders with spaces (C:\Users\First Last\...) work
 lines = [
-    f"cflags = {opt} -w -fno-strict-aliasing -DRC_TRACE -I{inc} -I{rc}",
+    f'cflags = {opt} -w -fno-strict-aliasing -DRC_TRACE "-I{inc}" "-I{rc}"',
     "rule cc",
-    f"  command = {gcc} $cflags -c $in -o $out",
+    f'  command = "{gcc}" $cflags -c "$in" -o "$out"',
     "  description = CC $in",
     "",
 ]

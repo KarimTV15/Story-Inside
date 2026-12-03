@@ -1487,6 +1487,11 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--fullscreen")) { set_option_env("BIS_FULLSCREEN", "1"); continue; }
         if (!strcmp(a, "--filter") && i + 1 < argc) { set_option_env("BIS_FILTER", argv[++i]); continue; }
         if (!strcmp(a, "--card-delay") && i + 1 < argc) { set_option_env("BIS_CARD_DELAY", argv[++i]); continue; }
+        /* BISR: launcher settings */
+        if (!strcmp(a, "--volume") && i + 1 < argc) { set_option_env("BIS_VOLUME", argv[++i]); continue; }
+        if (!strcmp(a, "--ff-speed") && i + 1 < argc) { set_option_env("BIS_FF_SPEED", argv[++i]); continue; }
+        if (!strcmp(a, "--ff-mode") && i + 1 < argc) { set_option_env("BIS_FF_MODE", argv[++i]); continue; }
+        if (!strcmp(a, "--pad-layout") && i + 1 < argc) { set_option_env("BIS_PAD_LAYOUT", argv[++i]); continue; }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
