@@ -556,6 +556,12 @@ static void pad_removed(SDL_JoystickID id) {
             fprintf(stderr, "Controller getrennt\n");
         }
     }
+    /* BISR 0.2.7: a slot is free again: take a controller that was connected while all four
+     * slots were in use (it got no second "added" event) */
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    for (int k = 0; ids && k < n; k++) if (ids[k] != id) pad_added(ids[k]);
+    SDL_free(ids);
 }
 
 static void pad_read(SDL_Gamepad *g, PadState *p) {

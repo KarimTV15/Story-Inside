@@ -56,6 +56,8 @@ upstream and BISR. Notes:
 * BISR's sound effects (LFO, portamento, sweep; fixed in 0.2.6) were implemented from the
   public meaning of the SSEQ commands and checked against SSEQPlayer's behaviour (BSD
   licence; no code copied), not from SDK source.
+* `port/recomp/test/romfree/harness_main.c` (0.2.7) is BISR's own synthetic stand-in for
+  the game, used only by tests; it contains no game code or data.
 * `hle.txt` and the addresses in the runtime are facts about the game's code (function
   addresses and which of them the runtime replaces); they contain no game code.
 * `port/docs/launcher.png` is upstream's screenshot of its own launcher; it shows only
@@ -70,7 +72,8 @@ See `references/REFERENCES.md`. The clones are git-ignored and never pushed.
 | mlbis-decomp | CC0-1.0 | symbol names, addresses and structure offsets (touch buffers, `clMesWin`) |
 | NitroSDK (submodule of mlbis-decomp) | proprietary/unclear | **read** to learn ARM7↔ARM9 message formats and the X/Y button word (`pad_xyButton.c`) needed for interoperability. No code copied. Because its status is unclear, it must never be incorporated |
 | GBATEK (Martin Korth) | documentation | hardware facts (header, firmware, touch) |
-| SSEQPlayer (in_xsf, Naram Qashat; partly from fincs' FeOS Sound System) | BSD-3-Clause (in_xsf); FSS without licence text in these files | 0.2.6: behaviour of SSEQ effects and envelope tables compared. No code copied |
+| SSEQPlayer (in_xsf, Naram Qashat; partly from fincs' FeOS Sound System) | BSD-3-Clause (in_xsf); FSS without licence text in these files | 0.2.6: behaviour of SSEQ effects and envelope tables compared. 0.2.7: volume (dB) conversion, pitch bend and the 7-bit volume table compared. That table (`getvoltbl`, 724 entries) may itself come from the SDK, so it was compared offline only and **not** copied; BISR computes the steps from a formula (719 of 724 equal). No code copied |
+| DeSmuME (`desmume/src/SPU.cpp`) | GPL-2.0-or-later | 0.2.7: read for hardware behaviour (PSG duty, noise generator, volume divider, pan, mixing). No code copied |
 
 BISR cannot claim clean-room development: the people who wrote BISR's code also read
 the NitroSDK source mentioned above. What was taken from it is limited to interface facts

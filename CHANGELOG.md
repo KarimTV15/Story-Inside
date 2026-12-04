@@ -35,7 +35,8 @@
 - **Frontend**: closing the window now shuts down the sound device, controllers and window
   properly instead of leaving that to the operating system; the very first sound frame was
   counted as an underrun on every start; a controller reported twice by SDL is opened only
-  once; new `frontend_get_stats()` (totals for tests and diagnostics).
+  once; a fifth controller connected while four were in use is taken over when one of them
+  is unplugged (it was ignored until reconnected); new `frontend_get_stats()` (totals for tests and diagnostics).
 - **Saves**: if the save file has the wrong size and a complete temporary file from an
   interrupted later save exists, the complete one is used (a short save without one is
   still loaded and reported in game.log). New crash test: a process saving in a loop is

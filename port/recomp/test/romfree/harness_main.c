@@ -238,6 +238,22 @@ void rc_main(CPU *c) {
     frames(3);
     CHECK((rd16(KEYINPUT) & 0x03ff) == 0x03ff);                  /* nothing left held */
 
+    /* five controllers for four slots: the fifth is used once one of the others is unplugged */
+    SDL_Joystick *many[5];
+    for (int i = 0; i < 5; i++) { char name[32]; SDL_snprintf(name, sizeof name, "BISR harness pad %d", i + 3); many[i] = attach_pad(name); }
+    frames(3);
+    SDL_SetJoystickVirtualButton(many[4], SDL_GAMEPAD_BUTTON_EAST, true);
+    frames(2);
+    CHECK(!keyinput_held(DS_KEY_A));                              /* no slot for the fifth */
+    detach_pad(many[0]);
+    frames(3);
+    printf("harness: fifth controller after one of four was unplugged: A %s\n", keyinput_held(DS_KEY_A) ? "held" : "not seen");
+    CHECK(keyinput_held(DS_KEY_A));
+    SDL_SetJoystickVirtualButton(many[4], SDL_GAMEPAD_BUTTON_EAST, false);
+    for (int i = 1; i < 5; i++) detach_pad(many[i]);
+    frames(3);
+    CHECK((rd16(KEYINPUT) & 0x03ff) == 0x03ff);
+
     /* --- function keys: F8 statistics, F10 swap, F9 overlay, F11 fullscreen (twice) */
     frontend_get_stats(&st);
     FrontendStats before = st;

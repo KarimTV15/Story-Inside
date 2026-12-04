@@ -53,6 +53,7 @@ small screen the bottom button row was hidden by the taskbar; fixed after this c
 Upstream reaches the title screen, file select, the opening scene and walking and talking
 in the field. How far the game can be played beyond that has not been established. Current
 state of every item: [PROJECT_STATE.md](PROJECT_STATE.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+What the automated tests cover (and what they cannot): [docs/TESTING.md](docs/TESTING.md).
 
 ## 2. Features
 
