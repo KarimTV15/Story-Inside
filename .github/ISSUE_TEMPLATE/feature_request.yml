@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. Note that BISR cannot include game data, and features that change the game's code need careful analysis.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Alternatives or references

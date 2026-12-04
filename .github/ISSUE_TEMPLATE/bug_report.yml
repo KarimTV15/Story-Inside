@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work in BISR.exe, the build or the game
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach or link** your ROM, extracted game files, BIOS or firmware dumps or save files.
+        Check logs for personal information (for example your user name in paths) before posting.
+  - type: input
+    id: version
+    attributes:
+      label: BISR version
+      description: Title bar of BISR.exe, or VERSION.txt in the zip (version and commit)
+      placeholder: 0.2.5-preview (commit ...)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - BISR.exe (ROM selection, settings)
+        - Building the game
+        - Starting the game
+        - Gameplay / crash in game
+        - Graphics / display modes
+        - Sound
+        - Controller / keyboard
+        - Touch screen / stylus / microphone
+        - Saves
+        - Building from source / CI
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: rom
+    attributes:
+      label: ROM check result
+      description: What BISR.exe shows for your ROM (e.g. SUPPORTED or ALTERNATE DUMP). Not the file itself.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows version, graphics card, controller model if relevant
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Where in the game, what you did just before it, and whether it happens every time
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The end of logs\build-*.log or logs\game.log from %LOCALAPPDATA%\BISR (or data\ in portable mode)
+      render: text
