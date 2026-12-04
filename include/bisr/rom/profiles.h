@@ -23,6 +23,7 @@ struct RomProfile {
     std::uint64_t file_size;      // 0 = not pinned
     std::string_view sha1;        // uppercase hex, empty = no reference hash
     bool playable;                // a recompiler profile exists and is used by the build
+    bool tested_in_game;          // BISR 0.2.8: built and played with a real ROM by the project
     std::string_view status;      // one line for the compatibility list
 };
 
@@ -31,8 +32,9 @@ const RomProfile* find_profile(std::string_view id);
 
 enum class RomStatus {
     Supported,               // known playable release, verified by SHA-1
-    AlternateDump,           // same release by header and size, different SHA-1: buildable only if
-                             // every code module matches (checked by setup_game.py during the build)
+    AlternateDump,           // same release by header (and revision/size where pinned), different
+                             // SHA-1: buildable only if every code module matches (checked by
+                             // setup_game.py during the build)
     IdentifiedUnsupported,   // Bowser's Inside Story, but a release/dump BISR cannot build
     Invalid,                 // not a readable Nintendo DS ROM (too short, broken header)
     Unknown,                 // a valid DS ROM of another game

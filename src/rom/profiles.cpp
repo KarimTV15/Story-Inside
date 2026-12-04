@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdint>
 #include <fstream>
+#include <string>
 #include <vector>
 
 #include "bisr/rom/hash.h"
@@ -15,13 +16,15 @@ namespace bisr::rom {
 namespace {
 
 constexpr std::array<RomProfile, 4> kProfiles{{
-    {"eur", "Europe", "CLJP", 0, 134217728ull, "5F35BFBF79A0947740795DD770D99E8EEA3AC85E", true,
+    {"eur", "Europe", "CLJP", 0, 134217728ull, "5F35BFBF79A0947740795DD770D99E8EEA3AC85E", true, true,
      "Playable preview: built and started from your ROM (gameplay is still incomplete)"},
-    // Hash from the USA decompilation project (bis_usa.sha1); not yet checked against a dump by BISR.
-    {"usa", "USA", "CLJE", -1, 0, "099B07D55C43601C4866D475032AB9431356CC5D", false,
-     "Recognised, not playable yet: BISR has no recompiler profile for the USA code"},
-    {"jpn", "Japan", "CLJJ", -1, 0, "", false, "Recognised, not supported"},
-    {"kor", "Korea", "CLJK", -1, 0, "", false, "Recognised, not supported"},
+    // BISR 0.2.8: hash from the USA decompilation project (bis_usa.sha1, checked by its CI). The
+    // recompiler configuration config/usa is derived from that project's; revision and file size
+    // are not published, so they are not pinned (setup_game.py compares every code module).
+    {"usa", "USA", "CLJE", -1, 0, "099B07D55C43601C4866D475032AB9431356CC5D", true, false,
+     "Experimental: the build supports it, but it has not been built or played with a real ROM yet"},
+    {"jpn", "Japan", "CLJJ", -1, 0, "", false, false, "Recognised, not supported"},
+    {"kor", "Korea", "CLJK", -1, 0, "", false, false, "Recognised, not supported"},
 }};
 
 } // namespace
@@ -77,9 +80,15 @@ Identification identify(const NdsHeader* header, std::uint64_t file_size, std::s
         if (!p.sha1.empty() && p.sha1 == sha1) {
             r.profile = &p;
             r.status = p.playable ? RomStatus::Supported : RomStatus::IdentifiedUnsupported;
-            r.reason = p.playable ? std::string("Mario & Luigi: Bowser's Inside Story, ") + std::string(p.region) +
-                                        " (" + std::string(p.game_code) + "), verified by SHA-1."
-                                  : std::string(p.status) + ".";
+            if (!p.playable) {
+                r.reason = std::string(p.status) + ".";
+            } else {
+                r.reason = std::string("Mario & Luigi: Bowser's Inside Story, ") + std::string(p.region) + " (" +
+                           std::string(p.game_code) + "), verified by SHA-1.";
+                if (!p.tested_in_game)
+                    r.reason += " This release has not been tested in game yet; BUILD GAME also compares every "
+                                "code module with BISR's configuration.";
+            }
             return r;
         }
     }
@@ -95,19 +104,26 @@ Identification identify(const NdsHeader* header, std::uint64_t file_size, std::s
     for (const auto& p : kProfiles) {
         if (p.game_code != header->game_code) continue;
         r.profile = &p;
+        const std::string rel = std::string(p.region) + " (" + std::string(p.game_code) + ")";
         if (!p.playable) {
             r.reason = std::string(p.status) + ".";
-        } else if (check_rom(*header, file_size, sha1) == RomVerdict::HashMismatch) {
-            // Right release, revision and size, but not the reference file. Dumps of the same
-            // cartridge differ in secure-area encryption and padding, so a different SHA-1 does
-            // not prove different game code. It is not treated as supported: the build compares
-            // every code module with the supported version and stops if any differs.
-            r.status = RomStatus::AlternateDump;
-            r.reason = "Europe (CLJP), revision 0, full size, but not the reference dump (SHA-1 differs). "
-                       "BUILD GAME compares every code module with the supported version and only "
-                       "continues if all of them match.";
+        } else if (p.rom_version >= 0 && header->rom_version != p.rom_version) {
+            r.reason = rel + " revision " + std::to_string(header->rom_version) + ": BISR can only build revision " +
+                       std::to_string(p.rom_version) + ".";
+        } else if (p.file_size != 0 && file_size != p.file_size) {
+            r.reason = "Wrong file size (trimmed or padded dump; the complete " + rel + " ROM is " +
+                       std::to_string(p.file_size) + " bytes).";
+        } else if (file_size < header->total_used_rom_size) {
+            r.status = RomStatus::Invalid;
+            r.reason = "The file is shorter than the game data its header declares: the dump is incomplete or damaged.";
         } else {
-            r.reason = to_string(check_rom(*header, file_size, sha1));
+            // Right release (and revision/size where pinned), but not the reference file. Dumps of
+            // the same cartridge differ in secure-area encryption and padding, so a different SHA-1
+            // does not prove different game code. It is not treated as supported: the build
+            // compares every code module with BISR's configuration and stops if any differs.
+            r.status = RomStatus::AlternateDump;
+            r.reason = rel + ", but not the reference dump (SHA-1 differs). BUILD GAME compares every code "
+                       "module with the supported version and only continues if all of them match.";
         }
         return r;
     }

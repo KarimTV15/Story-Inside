@@ -401,6 +401,7 @@ std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hash
     };
     need("Recompiler", "recomp/setup_game.py");
     need("Recompiler profile (Europe)", "config/eur/arm9/config.yaml");
+    need("Recompiler profile (USA, untested in game)", "config/usa/arm9/config.yaml");   // BISR 0.2.8
     need("Python", "tools/python/python.exe");
     need("dsd", "tools/dsd.exe");
     need("Ninja", "tools/ninja.exe");

@@ -195,7 +195,7 @@ TEST_CASE("launcher: toolchain check with manifest") {
     auto checks = check_toolchain(inst, false, devkit);
     CHECK(!all_ok(checks));
     CHECK(!only_downloads_missing(checks));   // the package itself is incomplete
-    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
+    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "config/usa/arm9/config.yaml", "tools/python/python.exe",
                           "tools/dsd.exe", "tools/ninja.exe", "tools/w64devkit/bin/gcc.exe",
                           "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
         write(inst / f, f);
@@ -214,7 +214,7 @@ TEST_CASE("launcher: toolchain check with manifest") {
 TEST_CASE("launcher: compiler is downloaded into the data folder (0.2.6)") {
     auto root = fresh_dir("bisr_test_devkit");
     Paths p{root / "app", root / "data", false};
-    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
+    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "config/usa/arm9/config.yaml", "tools/python/python.exe",
                           "tools/dsd.exe", "tools/ninja.exe", "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
         write(p.install / f, f);
     }

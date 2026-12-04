@@ -1,9 +1,18 @@
-"""BISR: checks that a ROM is a usable dump of the supported release (no window, no downloads).
+"""BISR: checks that a ROM is a usable dump of a supported release (no window, no downloads).
 
-The recompiler configuration (config/eur) was made from one particular dump of
-"Mario & Luigi: Bowser's Inside Story", Europe, game code CLJP, revision 0
-(SHA-1 5F35BFBF79A0947740795DD770D99E8EEA3AC85E). Other dumps of the same cartridge can have
-a different SHA-1 without containing different game code, e.g. because:
+Supported releases (BISR 0.2.8; see RELEASES below):
+
+  * Europe, game code CLJP, revision 0, SHA-1 5F35BFBF79A0947740795DD770D99E8EEA3AC85E:
+    the dump the recompiler configuration config/eur was made from (bis-recomp), built and
+    played by the BISR owner.
+  * USA, game code CLJE, SHA-1 099B07D55C43601C4866D475032AB9431356CC5D: the dump the USA
+    decompilation project (istornz/bowsers-inside-story-decomp, CC0-1.0) checks its
+    configuration against; config/usa is derived from it (scripts/make_region_config.py).
+    Its revision and file size are not published, so they are not pinned; any other dump is
+    accepted only after the module-by-module code check below. UNTESTED IN GAME.
+
+Other dumps of the same cartridge can have a different SHA-1 without containing different
+game code, e.g. because:
 
   * the ARM9 secure area (the first 16 KiB of the ARM9 program) is stored encrypted, as on the
     cartridge, instead of decrypted, or
@@ -13,21 +22,41 @@ A SHA-1 mismatch alone therefore says "different file", not "different game code
 does not skip the check. A dump with a different SHA-1 is only accepted after the game code
 itself has been compared:
 
-  1. header check: game code CLJP, revision 0, full 128 MiB size (else: rejected),
+  1. header check: the game code of a supported release, header checksum, and the release's
+     revision and size where they are known (else: rejected),
   2. dsd extracts the ROM (an encrypted secure area needs the player's own ARM7 BIOS),
   3. dsd init analyses the extracted code and computes the same per-module hash
-     (64-bit fxhash of each module's code) that is stored in config/eur/arm9/config.yaml,
+     (64-bit fxhash of each module's code) that is stored in config/<release>/arm9/config.yaml,
   4. every module (main, ITCM, DTCM, every overlay) must match; otherwise the build stops
-     and names the modules that differ.
+     and names the modules that differ. A matching header alone is never enough.
 """
 import re
 import struct
+from collections import namedtuple
 from pathlib import Path
 
-SUPPORTED_SHA1 = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E"   # Europe, CLJP, Revision 0
-SUPPORTED_GAME_CODE = "CLJP"
-SUPPORTED_REVISION = 0
-SUPPORTED_SIZE = 134217728
+# id: config/extract folder name; revision/size None = not known, not pinned (code check decides)
+Release = namedtuple("Release", "id name game_code sha1 revision size tested")
+RELEASES = {
+    "eur": Release("eur", "Europe", "CLJP", "5F35BFBF79A0947740795DD770D99E8EEA3AC85E", 0, 134217728, True),
+    "usa": Release("usa", "USA", "CLJE", "099B07D55C43601C4866D475032AB9431356CC5D", None, None, False),
+}
+# releases that exist but have no configuration (identified, not supported)
+UNSUPPORTED_RELEASES = {"CLJJ": "Japan", "CLJK": "Korea"}
+
+# BISR <= 0.2.7 names (Europe), kept for callers and tests
+SUPPORTED_SHA1 = RELEASES["eur"].sha1
+SUPPORTED_GAME_CODE = RELEASES["eur"].game_code
+SUPPORTED_REVISION = RELEASES["eur"].revision
+SUPPORTED_SIZE = RELEASES["eur"].size
+
+
+def release_for_code(game_code):
+    for r in RELEASES.values():
+        if r.game_code == game_code:
+            return r
+    return None
+
 
 # ds-rom: a decrypted secure area starts with this marker; an encrypted one has few zero bytes
 SECURE_AREA_ID = bytes([0xFF, 0xDE, 0xFF, 0xE7, 0xFF, 0xDE, 0xFF, 0xE7])
@@ -105,8 +134,9 @@ def padding_state(f, used_size, file_size):
 
 
 def inspect_rom(path, sha1):
-    """Reads the ROM (never writes it). Returns a dict describing it; raises RomCheckError
-    when the file is not the supported release at all."""
+    """Reads the ROM (never writes it). Returns a dict describing it ("region": the release's
+    id, "reference": SHA-1 equals the release's reference dump); raises RomCheckError when the
+    file is not a supported release at all."""
     path = Path(path)
     size = path.stat().st_size
     with open(path, "rb") as f:
@@ -120,20 +150,30 @@ def inspect_rom(path, sha1):
         raise RomCheckError("Not a valid Nintendo DS ROM: the cartridge header checksum is wrong.")
     if not h["game_code"].startswith("CLJ"):
         raise RomCheckError(f"This is not Mario & Luigi: Bowser's Inside Story (game code {h['game_code']}).")
-    if h["game_code"] != SUPPORTED_GAME_CODE:
-        raise RomCheckError(f"Bowser's Inside Story with game code {h['game_code']}: BISR can only build the "
-                            f"European version (CLJP) so far.")
-    if h["revision"] != SUPPORTED_REVISION:
-        raise RomCheckError(f"Europe (CLJP) revision {h['revision']}: BISR can only build revision 0.")
-    if size != SUPPORTED_SIZE:
-        raise RomCheckError(f"The file is {size} bytes; a complete dump is {SUPPORTED_SIZE} bytes. "
+    rel = release_for_code(h["game_code"])
+    if rel is None:
+        where = UNSUPPORTED_RELEASES.get(h["game_code"])
+        supported = ", ".join(f"{r.name} ({r.game_code})" for r in RELEASES.values())
+        what = f"the {where} release" if where else "an unknown release"
+        raise RomCheckError(f"Bowser's Inside Story, game code {h['game_code']} ({what}): BISR can only build "
+                            f"{supported} so far.")
+    if rel.revision is not None and h["revision"] != rel.revision:
+        raise RomCheckError(f"{rel.name} ({rel.game_code}) revision {h['revision']}: BISR can only build "
+                            f"revision {rel.revision}.")
+    if rel.size is not None and size != rel.size:
+        raise RomCheckError(f"The file is {size} bytes; a complete dump is {rel.size} bytes. "
                             f"Trimmed or padded ROMs cannot be used; use an untrimmed dump.")
-    info["reference"] = sha1 == SUPPORTED_SHA1
+    if size < h["used_size"]:
+        raise RomCheckError(f"The file is {size} bytes, but its header says the game data takes "
+                            f"{h['used_size']} bytes: the dump is incomplete or damaged.")
+    info["region"] = rel.id
+    info["release"] = rel.name
+    info["reference"] = sha1 == rel.sha1
     return info
 
 
 def describe(info):
-    return (f"game code {info['game_code']}, revision {info['revision']}, {info['size']} bytes, "
+    return (f"{info.get('release', '?')}, game code {info['game_code']}, revision {info['revision']}, {info['size']} bytes, "
             f"secure area {info['secure_area']}, padding {info['padding']}")
 
 

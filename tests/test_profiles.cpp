@@ -22,6 +22,7 @@ NdsHeader header(const char* code, std::uint8_t version, bool crc_ok = true) {
 
 constexpr std::uint64_t kFull = 134217728ull;
 constexpr std::string_view kEur = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E";
+constexpr std::string_view kUsa = "099B07D55C43601C4866D475032AB9431356CC5D";
 constexpr std::string_view kZero = "0000000000000000000000000000000000000000";
 
 // Writes a synthetic (non-game) ROM image with a valid header and the given game code.
@@ -50,16 +51,52 @@ TEST_CASE("profiles: exact European dump is SUPPORTED") {
     CHECK(id.region == "Europe");
 }
 
-TEST_CASE("profiles: USA is identified but not playable, even with its reference hash") {
+TEST_CASE("profiles: USA reference dump is SUPPORTED, playable but untested in game") {
     auto h = header("CLJE", 0);
-    auto id = identify(&h, kFull, "099B07D55C43601C4866D475032AB9431356CC5D");
-    CHECK(id.status == RomStatus::IdentifiedUnsupported);
+    auto id = identify(&h, kFull, kUsa);
+    CHECK(id.status == RomStatus::Supported);
     REQUIRE(id.profile != nullptr);
     CHECK(id.profile->id == "usa");
-    CHECK(!id.profile->playable);
-    auto other = identify(&h, kFull, kZero);
-    CHECK(other.status == RomStatus::IdentifiedUnsupported);
-    CHECK(other.region == "USA");
+    CHECK(id.profile->playable);
+    CHECK(!id.profile->tested_in_game);
+    CHECK(id.reason.find("not been tested in game") != std::string::npos);
+    CHECK(id.region == "USA");
+}
+
+TEST_CASE("profiles: USA with another SHA-1 is an ALTERNATE DUMP (revision and size not pinned)") {
+    auto h = header("CLJE", 0);
+    auto id = identify(&h, kFull, kZero);
+    CHECK(id.status == RomStatus::AlternateDump);
+    REQUIRE(id.profile != nullptr);
+    CHECK(id.profile->id == "usa");
+    CHECK(id.reason.find("USA (CLJE)") != std::string::npos);
+    auto r1 = header("CLJE", 1);
+    CHECK(identify(&r1, kFull / 2, kZero).status == RomStatus::AlternateDump);
+    // shorter than the game data the header declares: damaged
+    auto cut = header("CLJE", 0);
+    cut.total_used_rom_size = 0x01000000;
+    CHECK(identify(&cut, 0x00800000, kZero).status == RomStatus::Invalid);
+}
+
+TEST_CASE("profiles: a USA hash on a European header still identifies the release by hash") {
+    // the SHA-1 decides; the header of a file with the USA reference hash cannot really be CLJP,
+    // and a European header with the European hash is never treated as USA
+    auto h = header("CLJP", 0);
+    CHECK(identify(&h, kFull, kEur).profile->id == "eur");
+}
+
+TEST_CASE("profiles: Japan and Korea are identified, not supported") {
+    for (const char* code : {"CLJJ", "CLJK"}) {
+        auto h = header(code, 0);
+        auto id = identify(&h, kFull, kZero);
+        CHECK(id.status == RomStatus::IdentifiedUnsupported);
+        REQUIRE(id.profile != nullptr);
+        CHECK(!id.profile->playable);
+    }
+    auto x = header("CLJX", 0);
+    auto id = identify(&x, kFull, kZero);
+    CHECK(id.status == RomStatus::IdentifiedUnsupported);
+    CHECK(id.profile == nullptr);
 }
 
 TEST_CASE("profiles: European header with a different SHA-1 is an ALTERNATE DUMP, never SUPPORTED") {
@@ -98,7 +135,7 @@ TEST_CASE("profiles: identify_rom_file hashes and classifies synthetic files") {
     CHECK(last == rep.file_size);
     REQUIRE(rep.header.has_value());
     CHECK(rep.header->game_code == "CLJE");
-    CHECK(rep.id.status == RomStatus::IdentifiedUnsupported);
+    CHECK(rep.id.status == RomStatus::AlternateDump);   // 0.2.8: USA is buildable; any non-reference dump needs the code check
     CHECK(rep.sha1.size() == 40);
     CHECK(rep.sha256.size() == 64);
 
@@ -150,11 +187,20 @@ TEST_CASE("profiles: identify_rom_file reports secure area and padding of a synt
     std::filesystem::remove(path);
 }
 
-TEST_CASE("profiles: compatibility list has exactly one playable release") {
-    int playable = 0;
-    for (const auto& p : rom_profiles()) playable += p.playable ? 1 : 0;
-    CHECK(playable == 1);
+TEST_CASE("profiles: compatibility list: Europe tested, USA playable but untested, others not playable") {
+    int playable = 0, tested = 0;
+    for (const auto& p : rom_profiles()) {
+        playable += p.playable ? 1 : 0;
+        tested += p.tested_in_game ? 1 : 0;
+        CHECK((!p.tested_in_game || p.playable));
+    }
+    CHECK(playable == 2);
+    CHECK(tested == 1);
     REQUIRE(find_profile("eur") != nullptr);
     CHECK(find_profile("eur")->playable);
+    CHECK(find_profile("eur")->tested_in_game);
+    REQUIRE(find_profile("usa") != nullptr);
+    CHECK(find_profile("usa")->playable);
+    CHECK(!find_profile("usa")->tested_in_game);
     CHECK(find_profile("nope") == nullptr);
 }

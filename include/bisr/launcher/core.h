@@ -20,7 +20,7 @@ inline constexpr std::string_view kVersion = "0.2.7-preview";
 // 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
 // 6 = --devkit (downloaded compiler), corrected sound effects, master volume, F8 sound line (0.2.6);
 // 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7).
-inline constexpr int kBuildFormat = 7;
+inline constexpr int kBuildFormat = 8;   // BISR 0.2.8: per-release builds (setup_game.py BUILD_FORMAT)
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).

@@ -630,6 +630,10 @@ void start_build() {
                                   "--rom", path_utf8(g.rom_path), "--root", path_utf8(g.paths.install),
                                   "--work", path_utf8(g.work), "--tag", std::string(kVersion),
                                   "--devkit", path_utf8(devkit_dir(g.paths))};   // BISR 0.2.6
+    if (g.rom && g.rom->id.profile) {   // BISR 0.2.8: setup_game.py confirms the release from the header
+        args.push_back("--region");
+        args.push_back(std::string(g.rom->id.profile->id));
+    }
     if (!bios.empty()) {
         args.push_back("--arm7-bios");
         args.push_back(path_utf8(bios));

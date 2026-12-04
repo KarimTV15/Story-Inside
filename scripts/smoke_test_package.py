@@ -12,6 +12,7 @@
 5. setup_game.py rejects a synthetic non-game ROM (exit code 3) after "stage verify"
    4b. recomp/gen_ninja.py --gcc + Ninja compile a C file with the downloaded GCC
 6. setup_game.py asks for an ARM7 BIOS for a synthetic CLJP dump with an encrypted secure area (exit 4)
+7. the same for a synthetic CLJE (USA) dump, which is identified as USA and marked untested (0.2.8)
 
 Usage: python scripts/smoke_test_package.py <BISR-Windows-x64.zip> <scratch folder>
 """
@@ -126,6 +127,18 @@ def main():
                       "--work", scratch / "work2", "--tag", "smoke", "--devkit", devkit], expect=4)
     if "secure area is encrypted" not in text or "ARM7 BIOS" not in text:
         sys.exit("FAILED: expected the ARM7 BIOS message")
+
+    print("== 7. a synthetic USA (CLJE) dump is recognised as the USA release (0.2.8, untested in game)")
+    h[0x0C:0x10] = b"CLJE"
+    h[0x15E:0x160] = struct.pack("<H", crc16(h[:0x15E]))
+    with open(rom, "r+b") as f:
+        f.write(h)
+    code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
+                      "--work", scratch / "work3", "--tag", "smoke", "--devkit", devkit], expect=4)
+    if "USA, game code CLJE" not in text or "UNTESTED IN GAME" not in text:
+        sys.exit("FAILED: expected the USA release to be identified and marked untested")
+    if not (app / "config" / "usa" / "arm9" / "config.yaml").exists():
+        sys.exit("FAILED: config/usa missing from the package")
     rom.unlink()
     print("OK: package smoke test passed")
 

@@ -4,10 +4,12 @@ rem Tasten: WASD (oder Pfeile) = Steuerkreuz, K = A, J = B, I = X, U = Y, Enter 
 rem         Ruecktaste = Select, Q = L, E = R, F11 = Vollbild, Esc = Beenden
 setlocal
 for %%I in ("%~dp0..\..") do set "ROOT=%%~fI"
+rem BISR 0.2.8: release folder (config\<region>, extract\<region>); set BISR_REGION=usa for USA
+if not defined BISR_REGION set "BISR_REGION=eur"
 set "PATH=%ROOT%\tools\w64devkit\bin;%PATH%"
 set "SDL=%ROOT%\tools\SDL3-3.4.20\x86_64-w64-mingw32"
 if not exist "%ROOT%\build\pc" mkdir "%ROOT%\build\pc"
-python -I "%ROOT%\recomp\recomp.py" "%ROOT%" || exit /b 1
+python -I "%ROOT%\recomp\recomp.py" "%ROOT%" --region %BISR_REGION% || exit /b 1
 python -I "%ROOT%\recomp\gen_ninja.py" "%ROOT%" -O1 || exit /b 1
 "%ROOT%\tools\ninja.exe" -C "%ROOT%\build\recomp" || exit /b 1
 gcc -O2 -w -DRC_TRACE -DPLATFORM_SDL -I "%ROOT%\recomp\include" -I "%ROOT%\build\recomp" -I "%~dp0." -I "%SDL%\include" ^
@@ -17,4 +19,4 @@ gcc -O2 -w -DRC_TRACE -DPLATFORM_SDL -I "%ROOT%\recomp\include" -I "%ROOT%\build
 copy /y "%SDL%\bin\SDL3.dll" "%ROOT%\build\pc\" >nul
 rem RecompLauncher-Beschreibung neben das Programm legen (siehe recomplauncher.json)
 copy /y "%ROOT%\recomplauncher.json" "%ROOT%\build\pc\" >nul
-"%ROOT%\build\pc\bis_pc.exe" "%ROOT%\extract\eur" %*
+"%ROOT%\build\pc\bis_pc.exe" "%ROOT%\extract\%BISR_REGION%" %*

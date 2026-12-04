@@ -1,7 +1,7 @@
 """Prototyp eines statischen Recompilers: ARM (aus `dsd dis`) -> C.
 
 Eingabe:  build/asm/*.s           (dsd dis, Funktionsgrenzen + Labels + Literal-Pools)
-          config/eur/arm9/**/symbols.txt (Namen -> Adressen)
+          config/<region>/arm9/**/symbols.txt (Namen -> Adressen; BISR: --region, Standard eur)
 Ausgabe:  build/recomp/<modul>.c  (eine C-Funktion pro ARM-Funktion)
           build/recomp/funcs.h    (Prototypen)
           build/recomp/functable.c (Adresse -> Funktion, für indirekte Aufrufe)
@@ -904,7 +904,11 @@ def main():
     only = None
     if "--only" in sys.argv:
         only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
-    syms = load_symbols(work / "config" / "eur" / "arm9")
+    # BISR 0.2.8: --region <eur|usa> chooses config/<region> (default eur, as before)
+    region = sys.argv[sys.argv.index("--region") + 1] if "--region" in sys.argv else "eur"
+    if not re.fullmatch(r"[a-z]{3}", region):
+        sys.exit(f"bad --region {region!r}")
+    syms = load_symbols(work / "config" / region / "arm9")
     funcs = read_functions(work / "build" / "asm")
     for name, (addr, mod, kind, _args) in syms.items():
         if kind == "function":
