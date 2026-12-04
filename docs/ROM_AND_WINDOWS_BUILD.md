@@ -128,7 +128,8 @@ committed or distributed.
 
 Put these tools into `port\tools\` (they are git-ignored):
 
-- [w64devkit](https://github.com/skeeto/w64devkit) in `port\tools\w64devkit`
+- [w64devkit](https://github.com/skeeto/w64devkit) 2.11.0 in `port\tools\w64devkit` (or copy the
+  one BISR.exe downloaded: `%LOCALAPPDATA%\BISR\toolchain\w64devkit-2.11.0\w64devkit`)
 - [Ninja](https://ninja-build.org/) as `port\tools\ninja.exe`
 - [dsd](https://github.com/AetiasHax/ds-decomp) as `port\tools\dsd.exe`
 - [SDL 3.4.20](https://github.com/libsdl-org/SDL/releases) MinGW build in `port\tools\SDL3-3.4.20`
@@ -169,7 +170,7 @@ Logs go to the console. Please report which scene you reached and any
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
 | Tab | Fast forward (hold; "toggle" and 2x/3x/4x in BISR.exe settings) |
-| F8 | FPS display on/off (game rate, drawn frames, frame time, sound underruns) |
+| F8 | FPS display on/off (game rate, drawn frames, frame time; sound buffer, delay, underruns, dropped frames, clipping) |
 | F9 | Show/hide the second screen (16:9 layouts) |
 | F10 | Swap the screens (layouts: BISR.exe settings) |
 | F12 | Screenshot (BMP, in the game's working folder) |

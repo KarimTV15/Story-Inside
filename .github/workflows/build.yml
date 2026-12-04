@@ -182,7 +182,12 @@ jobs:
           }
           "@
           function Shot($name, $class) {
-            $h = [W]::FindWindow($class, $null)
+            # [NullString]: PowerShell would pass $null as "" (a window with an empty title)
+            $h = [IntPtr]::Zero
+            for ($i = 0; $i -lt 10 -and $h -eq [IntPtr]::Zero; $i++) {
+              $h = [W]::FindWindow($class, [NullString]::Value)
+              if ($h -eq [IntPtr]::Zero) { Start-Sleep -Seconds 1 }
+            }
             if ($h -eq [IntPtr]::Zero) { Write-Output "window $class not found"; return }
             [W]::SetForegroundWindow($h) | Out-Null
             Start-Sleep -Milliseconds 700

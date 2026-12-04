@@ -32,7 +32,10 @@ Check the logs for personal information (user name in paths) before posting.
    `port/recomp/runtime/run_pc.bat`, `port/recomp/runtime/run_boot.bat`,
    `port/recomp/setup_game.py` and `scripts/smoke_test_package.py`.
 6. Bundled tools are pinned in `scripts/windows_tools.json` with their official URL and
-   SHA-256.
+   SHA-256. The compiler is not bundled (`"bundle": false`); BISR.exe downloads it, and its
+   URL and SHA-256 in `include/bisr/launcher/core.h` (`kDevkit`) must match the manifest
+   (a unit test checks this). Do not add GPL-licensed binaries to the package without
+   also providing their source (see [docs/LEGAL.md](docs/LEGAL.md)).
 7. Describe honestly how a change was tested: "tested in game" only if it was run with the
    real game, otherwise "unit-tested" or "untested in game".
 

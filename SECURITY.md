@@ -17,7 +17,9 @@ Include the version, the steps to reproduce, and what an attacker could do.
 
 Relevant areas include: BISR.exe's handling of ROM files and settings, the download and
 SHA-256 checking of build tools (`scripts/fetch_windows_tools.py`,
-`scripts/windows_tools.json`), the packaging script, and save-file handling in the runtime.
+`scripts/windows_tools.json`), BISR.exe's download of the compiler (`fetch_devkit` in
+`src/launcher/win32_main.cpp`: fixed URL, SHA-256 checked before the file is run), the
+packaging script, and save-file handling in the runtime.
 
 BISR is a hobby project; there is no guaranteed response time.
 

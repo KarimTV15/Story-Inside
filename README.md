@@ -1,92 +1,99 @@
 # BISR – Bowser's Inside Story Recompiled
 
 [![build](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
+[![license: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-informational)
+![status: preview](https://img.shields.io/badge/status-preview%200.2.6-orange)
 
-BISR turns **your own** European ROM of the Nintendo DS game *Mario & Luigi: Bowser's
-Inside Story* into a native PC program. It does this by static recompilation: the game's
-ARM code is translated to C and compiled on your computer, and a runtime replaces the DS
-hardware. BISR contains no game data. It is based on
-[DenisTRW/bis-recomp](https://github.com/DenisTRW/bis-recomp) (GPL-3.0), imported into
-`port/` and extended here.
+**BISR is an independent Windows-focused static recompilation project for the Nintendo DS
+game *Mario & Luigi: Bowser's Inside Story*.** It turns **your own** European copy of the
+game into a native Windows program: BISR.exe reads your ROM, translates the game's ARM code
+to C, compiles it on your PC and runs it with a PC runtime (SDL 3) in place of the DS
+hardware. No ROMs or copyrighted game assets are included.
 
-> BISR is an independent, unofficial software project. It is not affiliated with,
-> endorsed by, sponsored by or associated with Nintendo or AlphaDream. All third-party
-> trademarks and copyrighted works remain the property of their respective owners.
+| You need | |
+|---|---|
+| A PC | Windows 10 or 11, 64-bit; internet once (the compiler is downloaded on the first build) |
+| The game | your own dump of the **European** cartridge (`CLJP`, revision 0, 128 MiB) as an `.nds` file |
+| BISR | `BISR-Windows-x64.zip` ([how to get it](#3-installation)) |
+
+**Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
+(a few minutes, once) → **PLAY**.
+
+> **Preview, 0.2.6.** Not playable from start to finish; no official release yet. Only the
+> European revision 0 can be built. Features marked "untested in game" were checked with
+> synthetic tests only. Back up your save.
+>
+> BISR is an independent, unofficial software project. It is not affiliated with, endorsed
+> by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks
+> and copyrighted works remain the property of their respective owners.
+
+![BISR.exe, the launcher](docs/screenshots/launcher-0.2.6.png)
+
+*BISR.exe 0.2.6-preview, captured on a GitHub Actions Windows machine with no ROM selected.*
+
+**Contents:** [Status](#1-status) · [Features](#2-features) · [Installation](#3-installation) ·
+[ROM selection](#4-rom-selection) · [Building the game](#5-building-the-game) ·
+[Where BISR stores files](#6-where-bisr-stores-files) · [Controls](#7-controller-and-keyboard) ·
+[Touchscreen](#8-touchscreen-and-stylus) · [Display](#9-display-modes) · [Audio](#10-audio) ·
+[Screenshots](#11-screenshots) · [Troubleshooting](#12-troubleshooting) ·
+[Build from source](#13-build-from-source) · [Legal](#15-licensing-and-legal)
 
 ## 1. Status
-
-**Preview (0.2.5-preview). Not yet playable from start to finish. There is no official
-release yet.**
 
 | What | Verified how |
 |---|---|
 | Building the game from the supported ROM with BISR.exe, booting it, playing with sound and keyboard | Real ROM, by the project owner, with 0.2.2 (about 18,700 frames of play) |
-| Touch screen, microphone, controller, controller stylus, 16:9 layouts, FPS display, crash-safe saves, sound effects (vibrato, portamento, sweep), sound interpolation | Unit and integration tests with **synthetic** data only. **Untested in game.** |
-| Builds and tests on Windows (MinGW, MSVC), Linux, macOS; Windows package | GitHub Actions on every push (badge above shows the real result) |
+| Touch screen, microphone, controller, controller stylus, 16:9 layouts, F8 display, crash-safe saves, sound effects and their 0.2.6 corrections, master volume, sound fade-in after gaps, sound interpolation | Unit and integration tests with **synthetic** data only. **Untested in game.** |
+| Compiler download (0.2.6), building in a folder with spaces | Windows package test on GitHub Actions (no ROM) |
+| Builds and tests on Windows (MinGW, MSVC), Linux, macOS; Windows package | GitHub Actions on every push (badge above) |
 
 Upstream reaches the title screen, file select, the opening scene and walking and talking
-in the field. How far the game can be played beyond that has not been established. See
-[PROJECT_STATE.md](PROJECT_STATE.md) for the current state of every item.
+in the field. How far the game can be played beyond that has not been established. Current
+state of every item: [PROJECT_STATE.md](PROJECT_STATE.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## 2. Features
 
-* **BISR.exe** for Windows: select the ROM, identify it (SHA-1/SHA-256, region,
-  revision, dump variant), build the game with bundled, pinned tools, play. Build cache,
-  logs, settings, automatic save backups, portable mode.
+* **BISR.exe**: select the ROM, identify it (SHA-1/SHA-256, region, revision, dump
+  variant), build the game with pinned, hash-checked tools, play. Build cache, logs,
+  settings, automatic save backups, portable mode.
 * **Touch screen** with the mouse, or with a controller in *stylus mode* (cursor, hold,
   drag, rapid-tap and circle assists).
 * **Microphone**: a key or button counts as blowing into the microphone.
-* **Controllers**: any SDL3 gamepad, hot-plug, up to 4.
+* **Controllers**: any SDL 3 gamepad, hot-plug, up to 4.
 * **Display**: Immersive 16:9 (default), Original DS, Side by side, Main + overlay, single
   screen; integer or smooth scaling, fullscreen.
+* **Sound**: the DS sound driver reimplemented (sequences, effects, ADPCM/PCM/PSG), paced
+  by the sound card so it cannot drift; volume, buffer and interpolation settings.
 * **Fast forward** (2–4×), faster dialogue text, game language (English, French, German,
-  Italian, Spanish), volume, sound buffer, sound interpolation.
-* **Crash-safe saves**: written to a temporary file, flushed, then swapped in.
-* **Soft reset** (L+R+Start+Select) restarts the game and keeps the save.
-* FPS display (game rate, drawn frames, frame time, sound underruns, clipping).
+  Italian, Spanish).
+* **Crash-safe saves** and **soft reset** (L+R+Start+Select).
+* **F8 display**: game rate, drawn frames, frame time, sound buffer, delay, underruns,
+  dropped frames, clipping.
 
-What BISR changes compared with bis-recomp is listed in [CHANGELOG.md](CHANGELOG.md).
+## 3. Installation
 
-## 3. Screenshots
+1. **Download** `BISR-Windows-x64.zip`. There is no GitHub release yet; the zip is the
+   artifact `BISR-Windows-x64` of a successful
+   [build run on `develop`](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
+   (downloading artifacts needs a GitHub login; they expire after 90 days). The artifact
+   also contains `BISR-Windows-x64.zip.sha256`: compare it with
+   `certutil -hashfile BISR-Windows-x64.zip SHA256`.
+2. **Extract** the whole zip into a folder you can write to, e.g. `C:\Games\BISR` (not
+   `Program Files`). Keep the folders next to BISR.exe.
+3. **Start** `BISR.exe`. Windows SmartScreen may warn because the program is not signed:
+   *More info → Run anyway*.
+4. **Select the ROM**: click **SELECT ROM** or drop the `.nds` file on the window. BISR
+   shows whether it is supported ([ROM selection](#4-rom-selection)).
+5. **Build**: click **BUILD GAME**. The first time, BISR asks whether it may download the
+   C compiler (w64devkit 2.11.0, about 69 MB, from its official GitHub release); it checks
+   the file's SHA-256 before using it. The build then takes a few minutes and shows each
+   stage. It happens once per ROM and BISR version.
+6. **Play**: click **PLAY**.
+7. **Configure**: **Settings** (bottom row) has four pages: General, Display, Sound and
+   Touchscreen / Accessibility. Changes apply the next time you press PLAY.
 
-![BISR.exe after selecting a synthetic test file](docs/screenshots/launcher-0.2.5.png)
-
-*BISR.exe on a GitHub Actions Windows machine, version 0.2.5-preview, with a synthetic test
-file selected (no game data; therefore "UNKNOWN ROM").*
-
-![Immersive 16:9 layout with a synthetic test pattern](docs/screenshots/test-pattern-immersive-16x9.png)
-
-*Immersive 16:9 layout with the second screen as an overlay and the stylus hint. Synthetic
-test pattern from `port/recomp/test/test_frontend_sdl.c`, not the game.*
-
-No in-game screenshots are published in this repository: they would show Nintendo's
-copyrighted artwork.
-
-## 4. Requirements
-
-* Windows 10 or 11, 64-bit, for BISR.exe and the Windows package.
-* The European ROM of the game (`CLJP`, revision 0, 128 MiB untrimmed), dumped from your
-  own cartridge. See [ROM selection](#6-rom-selection).
-* Disk space for the extracted game and the build in `%LOCALAPPDATA%\BISR`. The exact
-  size has not been measured for this preview.
-* A graphics card supported by SDL 3 (Direct3D, OpenGL or Vulkan).
-* For building from source: see [Build from source](#13-build-from-source).
-
-Linux and macOS: the runtime builds and its tests run there, but there is no launcher and
-building the game on those systems is not supported yet.
-
-## 5. Quick start (Windows)
-
-1. Download `BISR-Windows-x64.zip`. Until there is a GitHub release it is only available
-   as the artifact `BISR-Windows-x64` of a successful
-   [build run](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml)
-   (needs a GitHub login). Compare its SHA-256 with the `.sha256` file next to it.
-2. Extract it to a folder you can write to, and double-click **BISR.exe**.
-3. **SELECT ROM** (or drop the `.nds` file on the window).
-4. **BUILD GAME**. This takes a few minutes, once.
-5. **PLAY**.
-
-## 6. ROM selection
+## 4. ROM selection
 
 | | |
 |---|---|
@@ -103,24 +110,43 @@ BISR.exe shows one of these results:
 | IDENTIFIED BUT UNSUPPORTED | another region or revision (e.g. USA `CLJE`) |
 | INVALID ROM / UNKNOWN ROM | not a DS ROM, or another game |
 
+**Unsupported ROM**: BUILD GAME stays disabled and the status line says why. Nothing is
+built, copied or changed. The USA version is recognised but its recompiler configuration
+does not exist yet; other games, trimmed dumps, patched or translated ROMs cannot be built.
+
 BISR only reads the ROM where it is. It never copies it into its own folders, modifies or
 uploads it. Details and manual checks:
 [docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md).
 
-## 7. Building the game
+## 5. Building the game
 
-**BUILD GAME** runs these stages with the tools in the zip, and shows each one:
-ROM verification, toolchain verification, extraction (dsd), disassembly, recompilation
-(ARM to C), native compilation (GCC), linking, verification.
+**BUILD GAME** runs these stages and shows each one: ROM verification, toolchain
+verification, extraction (dsd), disassembly, recompilation (ARM to C), native compilation
+(GCC), linking, verification. A finished build is reused until the ROM, BISR's version or
+the build format changes; after an update BISR says "rebuilding is recommended".
 
-* Output: `%LOCALAPPDATA%\BISR\` (`build\`, `logs\build-*.log`, `saves\eur\bis.sav`,
-  `backups\`). With a file `portable.txt` next to BISR.exe, everything goes to `data\`
-  next to it instead.
-* A finished build is reused until the ROM, BISR's version or the build format changes.
-* Everything generated from the ROM stays on your computer. Do not share it.
-* Manual build without BISR.exe: [docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md#4-building-by-hand-windows-developers).
+Everything generated from the ROM stays on your computer. Do not share it: it contains
+Nintendo's copyrighted work. Manual build without BISR.exe:
+[docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md#4-building-by-hand-windows-developers).
 
-## 8. Controller
+## 6. Where BISR stores files
+
+All in `%LOCALAPPDATA%\BISR` (paste this into Explorer's address bar). With an empty file
+`portable.txt` next to BISR.exe, everything goes to the `data` folder next to it instead.
+
+| What | Where (inside that folder) |
+|---|---|
+| Settings | `settings.ini` |
+| Saves | `saves\eur\bis.sav` (*Save folder* button) |
+| Save backups (up to 10) | `saves\eur\backups\` |
+| Logs | `logs\build-*.log`, `logs\game.log` (*Log* button) |
+| Built game | `builds\eur-<start of ROM SHA-1>\` |
+| Downloaded compiler | `toolchain\w64devkit-2.11.0\` |
+
+To uninstall, delete the BISR folder and `%LOCALAPPDATA%\BISR` (back up `saves` first).
+Your ROM is never copied into these folders.
+
+## 7. Controller and keyboard
 
 | Controller | DS |
 |---|---|
@@ -138,7 +164,7 @@ Keyboard: WASD or arrows = d-pad, K/J = A/B, I/U = X/Y, Q/E = L/R, Enter/Backspa
 Start/Select, M = microphone, Tab = fast forward, F8 = FPS display, F9 = show/hide the
 second screen, F10 = swap screens, F11 = fullscreen, F12 = screenshot, Esc = quit.
 
-## 9. Touchscreen and stylus
+## 8. Touchscreen and stylus
 
 * **Mouse**: the left button on the bottom screen (or on its overlay) is the stylus.
 * **Controller stylus mode** (R3): the sticks move a cursor; A, LB or RT touch while
@@ -151,7 +177,7 @@ second screen, F10 = swap screens, F11 = fullscreen, F12 = screenshot, Esc = qui
 The touch data takes the game's real path (ARM7 touch samples and firmware calibration);
 no game memory is patched. Details: [docs/PC_EXPERIENCE.md](docs/PC_EXPERIENCE.md).
 
-## 10. Display modes
+## 9. Display modes
 
 | Mode | Description |
 |---|---|
@@ -166,30 +192,55 @@ render at a higher resolution or a wider field of view; why is explained in
 [docs/PC_EXPERIENCE.md](docs/PC_EXPERIENCE.md). VSync is switched off on monitors slower
 than 59.5 Hz, because the game runs at 59.83 Hz.
 
-## 11. Audio settings
+## 10. Audio
 
-| Setting (BISR.exe) | Effect |
+| Setting (Settings → Sound) | Effect |
 |---|---|
 | Volume | 0–100 % |
 | Sound buffer | 85–270 ms. Larger values prevent crackling on slow PCs and add delay |
-| Sound interpolation | **Original (DS)** holds each sample like the hardware; **Smooth** interpolates linearly |
+| Sound interpolation | **Original (DS)** holds each sample like the hardware; **Smooth** interpolates linearly (softer high tones) |
 
-Causes of crackling that were found and what was done about them:
-[docs/AUDIO.md](docs/AUDIO.md). The F8 display shows sound underruns and clipped samples.
+BISR reimplements the DS sound driver; the game's own sound data is played from your ROM.
+0.2.6 compared every sound effect with an independent implementation and fixed five
+differences. The game does not use the DS echo/reverb hardware, so BISR adds no echo.
+Details, evidence and what is still unverified: [docs/AUDIO.md](docs/AUDIO.md). Audio
+changes since 0.2.2 are **untested in game**.
+
+## 11. Screenshots
+
+No in-game screenshots are published in this repository: they would show Nintendo's
+copyrighted artwork. These show BISR's own windows and synthetic test patterns.
+
+| | |
+|---|---|
+| ![Settings, Display page](docs/screenshots/settings-display-0.2.6.png) | ![Settings, Sound page](docs/screenshots/settings-sound-0.2.6.png) |
+| *Settings → Display* | *Settings → Sound* |
+| ![Settings, Touchscreen / Accessibility page](docs/screenshots/settings-touchscreen-0.2.6.png) | ![Immersive 16:9 with overlay and stylus hint](docs/screenshots/test-pattern-immersive-16x9.png) |
+| *Settings → Touchscreen / Accessibility (virtual stylus)* | *Immersive 16:9 with the second screen as an overlay and the stylus hint. **Test pattern**, not the game* |
+| ![Immersive 16:9 without overlay](docs/screenshots/test-pattern-immersive-16x9-no-overlay.png) | |
+| *Immersive 16:9, blurred side bars. **Test pattern*** | |
+
+Settings pages: BISR.exe 0.2.6-preview on a GitHub Actions Windows machine (workflow step
+"Screenshots of the launcher"). Test patterns: `port/recomp/test/test_frontend_sdl.c`.
 
 ## 12. Troubleshooting
 
 | Problem | What to do |
 |---|---|
-| "IDENTIFIED BUT UNSUPPORTED" | only the European revision 0 works |
-| Build stops: "ARM7 BIOS needed" | your dump has an encrypted secure area: select your own `biosnds7.rom` (16384 bytes) |
-| Build stops with exit code 5 | the dump's code differs (patched, translated or damaged); the log lists the modules |
-| Crackling sound | increase *Sound buffer*; check F8 for underruns; report `game.log` |
-| Window does not open | update the graphics driver; the error is in `%LOCALAPPDATA%\BISR\logs` |
-| Save missing after a crash | BISR keeps up to 10 backups in `backups\`; a complete `bis.sav.tmp` is used automatically |
-| Antivirus blocks the build | the bundled GCC and Ninja create many files; allow the BISR folder |
+| **ROM rejected** ("IDENTIFIED BUT UNSUPPORTED", "UNKNOWN ROM", "INVALID ROM") | Only the European revision 0, untrimmed (134,217,728 bytes), can be built. Check the file is the `.nds` itself, not a zip. See [ROM selection](#4-rom-selection) |
+| Build asks for the ARM7 BIOS | your dump has an encrypted secure area: select your own `biosnds7.rom` (16384 bytes) |
+| **Build fails** | click *Log* and open the newest `build-*.log`; the last lines name the stage. Exit code 5: the dump's code differs (patched, translated or damaged), the log lists the modules |
+| Compiler download fails | needs internet access to `github.com`; a proxy or firewall may block it. A changed or incomplete file is rejected by its SHA-256; click BUILD GAME again |
+| **Missing dependencies** / "tools missing" | extract the *whole* zip again into a new folder; do not move BISR.exe out of it. Antivirus programs sometimes quarantine `ninja.exe` or the compiler: allow the BISR folders |
+| **No sound** | F8 shows the audio error, if any. Check Settings → Sound → Volume and the Windows output device; BISR plays on the Windows default output device |
+| **Crackling** | raise *Sound buffer*; F8 shows underruns and clipping per second; close programs that load the CPU; report `game.log` |
+| **Controller not detected** | connect it before or while the game runs (hot-plug works); it must be recognised as a gamepad by SDL 3 (XInput, DualShock/DualSense, Switch Pro and most others). Steam Input may take over a controller: try with Steam closed |
+| **Virtual stylus** does nothing | press R3 (right stick click) to switch stylus mode on; the hint at the top shows the buttons. Settings → Touchscreen / Accessibility for speed and assists |
+| **Black screen** or window does not open | update the graphics driver; set Settings → Display → *Start in fullscreen* to Off; the error is in `logs\game.log` |
+| **Save recovery** | BISR keeps up to 10 backups in `saves\eur\backups\`. Close the game, copy the backup you want to `saves\eur\bis.sav`. After a crash during saving, a complete `bis.sav.tmp` is used automatically |
+| **Crash** | `logs\game.log` has the last messages. Report it with the BISR version (*About*) |
 
-Please include the build log or `game.log` when you
+Please attach the build log or `game.log` when you
 [report a bug](https://github.com/KarimTV15/Story-Inside/issues/new/choose). Never attach
 your ROM, extracted files, BIOS or save file.
 
@@ -226,57 +277,57 @@ The Windows package: `python scripts/package_windows.py` (see the `windows-packa
 | `tests/`, `port/recomp/test/` | tests (synthetic data only) |
 | `scripts/` | packaging, tool pinning, prohibited-data check |
 
-## 14. Third-party dependencies
+## 14. Third-party software
 
-| Component | Use | License |
-|---|---|---|
-| bis-recomp | base of `port/` | GPL-3.0 |
-| SDL 3 | window, input, audio | zlib |
-| dsd | ROM extraction and disassembly (bundled) | see notices |
-| w64devkit (GCC, binutils) | compiles the game on your PC (bundled) | GPL-3.0 and others |
-| Ninja | build tool (bundled) | Apache-2.0 |
-| Python (embeddable) | build scripts (bundled) | PSF |
+| Component | Use | In the Windows zip | License |
+|---|---|---|---|
+| bis-recomp | base of `port/` | yes (source) | GPL-3.0 |
+| SDL 3 | window, input, audio | yes | zlib |
+| dsd | ROM extraction and disassembly | yes | MIT |
+| Ninja | build tool | yes | Apache-2.0 |
+| Python 3.12 (with OpenSSL, libffi, bzip2, SQLite) | build scripts | yes | PSF-2.0 and others |
+| w64devkit 2.11.0 (GCC, binutils, Mingw-w64) | compiles the game | **no**, downloaded by BISR.exe | GPL-3.0 and others |
 
-Versions, sources and SHA-256: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
-`scripts/windows_tools.json`.
+Versions, sources, SHA-256 and licence texts: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+and `scripts/windows_tools.json`.
 
-## 15. Licensing
+## 15. Licensing and legal
 
-GPL-3.0-only, see [LICENSE](LICENSE). `port/` keeps upstream's license (`port/LICENSE`).
-Where each part of the code comes from: [docs/CODE_PROVENANCE.md](docs/CODE_PROVENANCE.md).
-
-## 16. Legal disclaimer
-
-BISR is an independent, unofficial software project. It is not affiliated with, endorsed
-by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks and
-copyrighted works remain the property of their respective owners.
+BISR is GPL-3.0-only, see [LICENSE](LICENSE); `port/` keeps upstream's license
+(`port/LICENSE`). Where each part of the code comes from:
+[docs/CODE_PROVENANCE.md](docs/CODE_PROVENANCE.md). Why the compiler is downloaded and which
+legal questions are still open: [docs/LEGAL.md](docs/LEGAL.md). No legal review has been
+done.
 
 This repository and the Windows package contain no ROMs, game assets, game code, BIOS or
-firmware. You need your own copy of the game. Open legal questions are listed in
-[docs/LEGAL.md](docs/LEGAL.md); no legal review has been done.
+firmware. You need your own copy of the game. BISR is an independent, unofficial software
+project. It is not affiliated with, endorsed by, sponsored by or associated with Nintendo or
+AlphaDream. All third-party trademarks and copyrighted works remain the property of their
+respective owners.
 
-## 17. Known limitations
+## 16. Known limitations
 
 * Only the European revision 0 can be built.
 * The game has not been played through; crashes and missing features are likely.
 * Everything added after 0.2.2 is untested in game (see [Status](#1-status)).
-* Sound: the DS sound capture (echo effects) is missing; the effect scaling follows the
-  community format documentation and was not compared with real hardware.
+* Sound: the mixer's loudness relative to the DS and a few envelope details were not
+  compared with real hardware ([docs/AUDIO.md](docs/AUDIO.md)).
 * No higher internal resolution, no widescreen field of view.
 * No launcher for Linux or macOS.
-* Windows package only as a CI artifact, not as a GitHub release (see
-  [docs/LEGAL.md](docs/LEGAL.md#open-questions-no-legal-review-has-been-done)).
+* No GitHub release yet; the Windows zip is only a CI artifact (see
+  [docs/LEGAL.md](docs/LEGAL.md)).
 
-## 18. Contributing
+## 17. Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit or attach ROMs, extracted game files,
 BIOS dumps, saves or anything generated from the game. Security problems:
 [SECURITY.md](SECURITY.md). Planned work: [ROADMAP.md](ROADMAP.md).
 
-## 19. Acknowledgements
+## 18. Acknowledgements
 
 * DenisTRW and the contributors of [bis-recomp](https://github.com/DenisTRW/bis-recomp),
   on which BISR is built.
 * The mlbis decompilation project (symbol names and addresses, CC0).
-* Martin Korth's GBATEK (DS hardware documentation).
+* Martin Korth's GBATEK (DS hardware documentation); SSEQPlayer by Naram Qashat and
+  fincs' FeOS Sound System (reference for the sound driver's behaviour).
 * The authors of SDL, dsd, w64devkit, Ninja and Python.
