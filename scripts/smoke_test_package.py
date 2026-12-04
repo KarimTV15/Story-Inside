@@ -1,8 +1,11 @@
 """Checks a built BISR-Windows-x64.zip on Windows without any ROM (used by CI).
 
 1. unpacks the zip
-2. BISR.exe --selftest-full: every bundled file present and matching tools/manifest.txt
-3. every bundled tool starts (dsd, Ninja, GCC, Python)
+2. BISR.exe --selftest-full: every bundled file present and matching tools/manifest.txt, and
+   the package contains no compiler (w64devkit is downloaded, never bundled: BISR 0.2.6)
+3. BISR.exe --fetch-toolchain (portable mode) downloads w64devkit from its official release,
+   checks its SHA-256 and extracts it, the same code path as BUILD GAME; then every tool
+   starts (dsd, Ninja, GCC, Python)
 4. the bundled GCC + SDL3 compile and link the complete game runtime the same way
    recomp/setup_game.py does, against ROM-free stubs instead of recompiled game code,
    and the result starts (without arguments it prints its usage, exit code 2)
@@ -46,19 +49,27 @@ def main():
     tools = app / "tools"
 
     print("== 2. self-test")
+    if (tools / "w64devkit").exists():
+        sys.exit("FAILED: the package contains w64devkit; it must be downloaded by BISR.exe instead")
     run([app / "BISR.exe", "--selftest-full"])
     print((app / "selftest.txt").read_text())
 
-    print("== 3. tools start")
+    print("== 3. compiler download (BISR.exe --fetch-toolchain) and tools start")
+    (app / "portable.txt").write_text("")
+    code, _ = run([app / "BISR.exe", "--fetch-toolchain"], expect=None, timeout=900)
+    print((app / "data" / "toolchain.txt").read_text())
+    if code != 0:
+        sys.exit(f"FAILED: --fetch-toolchain exit code {code}")
+    devkit = next((app / "data" / "toolchain").glob("w64devkit-*")) / "w64devkit"
     run([tools / "dsd.exe", "--version"])
     run([tools / "ninja.exe", "--version"])
-    gcc = tools / "w64devkit" / "bin" / "gcc.exe"
+    gcc = devkit / "bin" / "gcc.exe"
     run([gcc, "--version"])
     py = tools / "python" / "python.exe"
     run([py, "-I", "-c", "import sys, hashlib, json, zipfile; print(sys.version)"])
     run([py, "-I", app / "recomp" / "setup_game.py", "--help"])
 
-    print("== 4. bundled GCC + SDL3 build the runtime (ROM-free stubs)")
+    print("== 4. downloaded GCC + bundled SDL3 build the runtime (ROM-free stubs)")
     sdl = next(tools.glob("SDL3-*")) / "x86_64-w64-mingw32"
     rt = app / "recomp" / "runtime"
     stubs = ROOT / "port" / "recomp" / "test" / "romfree"
@@ -84,7 +95,7 @@ def main():
     rom = scratch / "synthetic.nds"
     rom.write_bytes(bytes(h) + bytes(1 << 20))
     code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
-                      "--work", scratch / "work", "--tag", "smoke"], expect=3)
+                      "--work", scratch / "work", "--tag", "smoke", "--devkit", devkit], expect=3)
     if "stage verify" not in text or "not Mario & Luigi" not in text:
         sys.exit("FAILED: expected the verify stage and the wrong-game message")
 
@@ -102,7 +113,7 @@ def main():
         f.write(bytes((i * 37 + 11) % 255 + 1 for i in range(0x800)))   # looks encrypted
         f.truncate(134217728)                                           # full size, sparse
     code, text = run([py, "-I", app / "recomp" / "setup_game.py", "--rom", rom, "--root", app,
-                      "--work", scratch / "work2", "--tag", "smoke"], expect=4)
+                      "--work", scratch / "work2", "--tag", "smoke", "--devkit", devkit], expect=4)
     if "secure area is encrypted" not in text or "ARM7 BIOS" not in text:
         sys.exit("FAILED: expected the ARM7 BIOS message")
     rom.unlink()

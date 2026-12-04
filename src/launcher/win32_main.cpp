@@ -11,6 +11,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <urlmon.h>   // BISR 0.2.6: URLDownloadToFileW (compiler download)
 
 #include <algorithm>
 #include <array>
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -93,6 +95,8 @@ enum : UINT {
     WM_APP_BUILD_DONE,           // wParam: exit code
     WM_APP_GAME_DONE,            // wParam: exit code
     WM_APP_HASH_PROGRESS,        // wParam: percent
+    WM_APP_DEVKIT_DONE,          // lParam: std::string* (empty = ok, else the error)  BISR 0.2.6
+    WM_APP_STATUS,               // lParam: std::string*  BISR 0.2.6
 };
 
 enum : int {
@@ -120,6 +124,7 @@ struct App {
     fs::path work;
 
     bool hashing = false, building = false, game_running = false;
+    bool downloading = false;   // BISR 0.2.6: compiler download running
     bool game_running_since_reset = false;   // append to game.log after a soft reset
     bool bios_requested = false;   // BISR: setup_game.py asked for an ARM7 BIOS (exit 4)
     HANDLE job{};
@@ -233,9 +238,9 @@ void update_buttons() {
     const bool supported = rom_buildable();
     const bool playable =
         g.build_state.status == BuildStatus::Ready || g.build_state.status == BuildStatus::Outdated;
-    EnableWindow(g.select, !g.building && !g.hashing);
-    EnableWindow(g.build, supported && !g.building && !g.hashing && !g.game_running);
-    EnableWindow(g.play, supported && playable && !g.building && !g.hashing && !g.game_running);
+    EnableWindow(g.select, !g.building && !g.hashing && !g.downloading);
+    EnableWindow(g.build, supported && !g.building && !g.hashing && !g.game_running && !g.downloading);
+    EnableWindow(g.play, supported && playable && !g.building && !g.hashing && !g.game_running && !g.downloading);
     ShowWindow(g.cancel, g.building ? SW_SHOW : SW_HIDE);
     ShowWindow(g.build, g.building ? SW_HIDE : SW_SHOW);
     set_text(g.build, playable ? "REBUILD GAME" : "BUILD GAME");
@@ -452,6 +457,105 @@ std::string last_error_text() {
     return s;
 }
 
+// ---------------------------------------------------------------- compiler download (BISR 0.2.6)
+
+// Downloads the pinned w64devkit release from its official location, checks its SHA-256 and
+// extracts it (it is a self-extracting 7-Zip archive: "-y -o<folder>") into
+// <data>/toolchain/w64devkit-<version>. Nothing is used unless the hash matches. Blocking: run
+// it on a worker thread. Returns an empty string on success, else what went wrong.
+std::string fetch_devkit(const Paths& paths, const std::function<void(const std::string&)>& say) {
+    std::error_code ec;
+    const fs::path base = paths.data / "toolchain";
+    const fs::path dir = devkit_download_dir(paths);
+    const fs::path part = dir.string() + ".part";
+    const fs::path archive = base / (std::string(kDevkit.file_name) + ".download");
+    fs::create_directories(base, ec);
+    say("Downloading the compiler (w64devkit " + std::string(kDevkit.version) + ", " +
+        std::to_string(kDevkit.size / 1000000) + " MB) from " + std::string(kDevkit.url));
+    fs::remove(archive, ec);
+    const HRESULT hr = URLDownloadToFileW(nullptr, widen(kDevkit.url).c_str(), archive.c_str(), 0, nullptr);
+    if (FAILED(hr)) {
+        char code[16];
+        std::snprintf(code, sizeof code, "0x%08lX", static_cast<unsigned long>(hr));
+        return "The download failed (error " + std::string(code) + "). Check the internet connection.";
+    }
+    say("Checking the download (SHA-256)");
+    std::string want(kDevkit.sha256);
+    std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+    const std::string got = file_sha256(archive);
+    if (got != want) {
+        fs::remove(archive, ec);
+        return "The downloaded file is not the expected one (SHA-256 " + got + ", expected " + want +
+               "). It was deleted and not used.";
+    }
+    say("Extracting the compiler");
+    fs::remove_all(part, ec);
+    fs::create_directories(part, ec);
+    std::wstring cmd = L"\"" + archive.wstring() + L"\" -y -o\"" + part.wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(archive.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        return "Could not start the extraction: " + last_error_text();
+    }
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    if (code != 0 || !fs::exists(part / "w64devkit" / "bin" / "gcc.exe", ec)) {
+        fs::remove_all(part, ec);
+        return "Extracting the compiler failed (exit code " + std::to_string(code) + ").";
+    }
+    fs::remove_all(dir, ec);
+    fs::rename(part, dir, ec);
+    if (ec) return "Could not move the compiler into place: " + ec.message();
+    fs::remove(archive, ec);
+    say("Compiler ready: " + path_utf8(dir / "w64devkit"));
+    return {};
+}
+
+void start_build();
+
+void offer_devkit_download() {
+    const std::string text =
+        "Building the game needs a C compiler. BISR uses w64devkit " + std::string(kDevkit.version) +
+        " (GCC, binutils and Mingw-w64; free software, GPL and other licences), which is not included in "
+        "BISR's zip.\n\nBISR can download it now from its official release on GitHub (" +
+        std::to_string(kDevkit.size / 1000000) + " MB):\n" + std::string(kDevkit.url) +
+        "\n\nThe file is checked against its known SHA-256 before it is used, and it is extracted to\n" +
+        path_utf8(devkit_download_dir(g.paths)) + "\n\nDownload it now?";
+    if (MessageBoxW(g.wnd, widen(text).c_str(), L"BISR - compiler needed", MB_YESNO | MB_ICONQUESTION) != IDYES) {
+        set_status("The compiler is needed to build the game. See README: \"Building the game\".");
+        return;
+    }
+    g.downloading = true;
+    update_buttons();
+    set_status("Downloading the compiler ...");
+    HWND wnd = g.wnd;
+    const Paths paths = g.paths;
+    std::thread([wnd, paths] {
+        auto say = [wnd](const std::string& m) { PostMessageW(wnd, WM_APP_STATUS, 0, reinterpret_cast<LPARAM>(new std::string(m))); };
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        auto* err = new std::string(fetch_devkit(paths, say));
+        CoUninitialize();
+        PostMessageW(wnd, WM_APP_DEVKIT_DONE, 0, reinterpret_cast<LPARAM>(err));
+    }).detach();
+}
+
+void on_devkit_done(std::string* err) {
+    g.downloading = false;
+    update_buttons();
+    if (!err->empty()) {
+        log_line("compiler download: " + *err);
+        set_status("Compiler download failed (see Log).");
+        MessageBoxW(g.wnd, widen(*err + "\n\nYou can try again with BUILD GAME.").c_str(), L"BISR", MB_ICONERROR);
+    } else {
+        start_build();   // continue where the user left off
+    }
+    delete err;
+}
+
 // ---------------------------------------------------------------- build
 
 void start_build() {
@@ -486,7 +590,11 @@ void start_build() {
             write_text(g.paths.data / "arm7_bios.txt", path_utf8(bios));
         }
     }
-    const auto tools = check_toolchain(g.paths.install, false);
+    const auto tools = check_toolchain(g.paths.install, false, devkit_dir(g.paths));
+    if (!all_ok(tools) && only_downloads_missing(tools)) {   // BISR 0.2.6
+        offer_devkit_download();
+        return;
+    }
     if (!all_ok(tools)) {
         std::string s = "BISR's build tools are incomplete:\n\n";
         for (const auto& t : tools) {
@@ -520,7 +628,8 @@ void start_build() {
     const fs::path py = g.paths.install / "tools" / "python" / "python.exe";
     std::vector<std::string> args{"-I", path_utf8(g.paths.install / "recomp" / "setup_game.py"),
                                   "--rom", path_utf8(g.rom_path), "--root", path_utf8(g.paths.install),
-                                  "--work", path_utf8(g.work), "--tag", std::string(kVersion)};
+                                  "--work", path_utf8(g.work), "--tag", std::string(kVersion),
+                                  "--devkit", path_utf8(devkit_dir(g.paths))};   // BISR 0.2.6
     if (!bios.empty()) {
         args.push_back("--arm7-bios");
         args.push_back(path_utf8(bios));
@@ -771,7 +880,7 @@ LRESULT CALLBACK settings_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-void open_settings() {
+void open_settings(std::size_t page = 0) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSW wc{};
@@ -804,7 +913,8 @@ void open_settings() {
     for (std::size_t p = 0; p < sections.size(); ++p) {
         HWND b = make(L"BUTTON", widen(sections[p]).c_str(), BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_TABSTOP,
                       ID_SETTINGS_PAGE + static_cast<int>(p), g_settings);
-        MoveWindow(b, px(14) + static_cast<int>(p) * px(200), px(12), px(192), px(30), TRUE);
+        const int bw = (w - px(28)) / static_cast<int>(sections.size());   // BISR 0.2.6: 4 pages fit
+        MoveWindow(b, px(14) + static_cast<int>(p) * bw, px(12), bw - px(8), px(30), TRUE);
         g_settings_pages.push_back(b);
     }
     std::vector<int> page_y(sections.size(), top);
@@ -842,7 +952,7 @@ void open_settings() {
     GetClientRect(g_settings, &cr);
     MoveWindow(ok, cr.right - px(220), cr.bottom - px(42), px(100), px(30), TRUE);
     MoveWindow(cancel, cr.right - px(112), cr.bottom - px(42), px(100), px(30), TRUE);
-    show_settings_page(0);
+    show_settings_page(page < sections.size() ? page : 0);
     EnableWindow(g.wnd, FALSE);
     ShowWindow(g_settings, SW_SHOW);
 }
@@ -968,6 +1078,16 @@ LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_APP_BUILD_DONE:
         on_build_done(static_cast<DWORD>(wp));
         return 0;
+    case WM_APP_DEVKIT_DONE:   // BISR 0.2.6
+        on_devkit_done(reinterpret_cast<std::string*>(lp));
+        return 0;
+    case WM_APP_STATUS: {      // BISR 0.2.6
+        auto* m = reinterpret_cast<std::string*>(lp);
+        log_line(*m);
+        set_status(*m);
+        delete m;
+        return 0;
+    }
     case WM_APP_GAME_DONE:
         on_game_done(static_cast<DWORD>(wp));
         return 0;
@@ -1004,7 +1124,7 @@ std::optional<fs::path> local_app_data() {
 
 // "BISR.exe --selftest": checks the package without a window (used by CI). Exit 0 = complete.
 int selftest(const Paths& paths, bool hashes) {
-    const auto checks = check_toolchain(paths.install, hashes);
+    const auto checks = check_toolchain(paths.install, hashes, devkit_dir(paths));
     std::string out = "BISR " + std::string(kVersion) + " self-test\n";
     for (const auto& c : checks) out += std::string(c.ok ? "ok   " : "FAIL ") + c.name + ": " + c.detail + "\n";
     AttachConsole(ATTACH_PARENT_PROCESS);
@@ -1012,7 +1132,26 @@ int selftest(const Paths& paths, bool hashes) {
     DWORD written = 0;
     if (so && so != INVALID_HANDLE_VALUE) WriteFile(so, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
     write_text(paths.install / "selftest.txt", out);
-    return all_ok(checks) ? 0 : 1;
+    // BISR 0.2.6: a package without the compiler is complete; it is downloaded on the first build
+    return all_ok(checks) || only_downloads_missing(checks) ? 0 : 1;
+}
+
+// BISR 0.2.6: "BISR.exe --fetch-toolchain": downloads, checks and extracts the compiler without a
+// window (the same code path as BUILD GAME; used by CI). Output also in toolchain.txt. Exit 0 = ok.
+int fetch_toolchain_cli(const Paths& paths) {
+    std::string out;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const std::string err = fetch_devkit(paths, [&](const std::string& m) { out += m + "\n"; });
+    CoUninitialize();
+    if (!err.empty()) out += "FAILED: " + err + "\n";
+    AttachConsole(ATTACH_PARENT_PROCESS);
+    HANDLE so = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD written = 0;
+    if (so && so != INVALID_HANDLE_VALUE) WriteFile(so, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
+    std::error_code ec;
+    fs::create_directories(paths.data, ec);
+    write_text(paths.data / "toolchain.txt", out);
+    return err.empty() ? 0 : 1;
 }
 
 } // namespace
@@ -1024,10 +1163,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     std::optional<fs::path> initial_rom;
+    int settings_page = -1;   // BISR 0.2.6: "--settings-page N" opens the settings window (CI screenshots)
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
         if (a == L"--selftest") return selftest(g.paths, false);
         if (a == L"--selftest-full") return selftest(g.paths, true);
+        if (a == L"--fetch-toolchain") return fetch_toolchain_cli(g.paths);
+        if (a == L"--settings-page" && i + 1 < argc) { settings_page = _wtoi(argv[++i]); continue; }
         initial_rom = fs::path(a);
     }
     LocalFree(argv);
@@ -1090,8 +1232,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     log_line("BISR " + std::string(kVersion));
     log_line("Program folder: " + path_utf8(g.paths.install));
     log_line("Data folder:    " + path_utf8(g.paths.data) + (g.paths.portable ? " (portable)" : ""));
-    for (const auto& c : check_toolchain(g.paths.install, false)) {
-        log_line(std::string(c.ok ? "  ok   " : "  MISSING ") + c.name + ": " + c.detail);
+    for (const auto& c : check_toolchain(g.paths.install, false, devkit_dir(g.paths))) {
+        log_line(std::string(c.ok ? "  ok   " : c.download ? "  LATER " : "  MISSING ") + c.name + ": " + c.detail);
     }
 
     g.stage_state.assign(build_stages().size(), 0);
@@ -1099,7 +1241,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     layout();
     show_rom();
     update_buttons();
-    if (!all_ok(check_toolchain(g.paths.install, false))) {
+    const auto startup_tools = check_toolchain(g.paths.install, false, devkit_dir(g.paths));
+    if (!all_ok(startup_tools) && !only_downloads_missing(startup_tools)) {
         set_status("Some build tools are missing (see Log). Extract the complete BISR zip.");
     } else {
         set_status("Select your ROM to begin.");
@@ -1112,6 +1255,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (!last.empty() && fs::exists(utf8_path(last), ec)) initial_rom = utf8_path(last);
     }
     if (initial_rom) select_rom(*initial_rom);
+    if (settings_page >= 0) open_settings(static_cast<std::size_t>(settings_page));
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

@@ -44,7 +44,7 @@ bisr_set_warnings(bisr_launcher_core)
 
 if(WIN32)
     add_executable(BISR WIN32 src/launcher/win32_main.cpp src/launcher/bisr.rc)
-    target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid)
+    target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid urlmon)
     target_compile_definitions(BISR PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     if(MINGW)
         # No build time in the PE header, so the same compiler and sources give the same EXE.

@@ -160,33 +160,57 @@ jobs:
       - name: Smoke test the package (no ROM)
         shell: pwsh
         run: python scripts/smoke_test_package.py dist/BISR-Windows-x64.zip "$env:RUNNER_TEMP/bisr-smoke"
-      - name: Screenshot of the launcher window (synthetic non-game file)
+      - name: Screenshots of the launcher (synthetic non-game file)
         if: always()
         shell: pwsh
         run: |
+          # BISR 0.2.6: main window and the settings pages Display / Sound / Touchscreen, each
+          # cropped to the BISR window. A synthetic file is selected: no game data is shown.
           $app = "$env:RUNNER_TEMP/bisr-smoke/BISR-Windows-x64"
           if (!(Test-Path "$app/BISR.exe")) { exit 0 }
           New-Item -ItemType File -Force "$app/portable.txt" | Out-Null
-          $p = Start-Process "$app/BISR.exe" -ArgumentList "`"$env:RUNNER_TEMP/bisr-smoke/synthetic.nds`"" -PassThru
-          Start-Sleep -Seconds 8
+          New-Item -ItemType Directory -Force dist/screenshots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $bmp.Save("dist/launcher-screenshot.png")
-          # Half-size copy in the log as base64 (between markers), for viewers without artifact access
-          $small = New-Object System.Drawing.Bitmap ([int]($b.Width / 2)), ([int]($b.Height / 2))
-          $g2 = [System.Drawing.Graphics]::FromImage($small)
-          $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-          $g2.DrawImage($bmp, 0, 0, $small.Width, $small.Height)
-          $ms = New-Object System.IO.MemoryStream
-          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-          Write-Output "BISR-SCREENSHOT-BEGIN"
-          [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output $_ }
-          Write-Output "BISR-SCREENSHOT-END"
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          }
+          "@
+          function Shot($name, $class) {
+            $h = [W]::FindWindow($class, $null)
+            if ($h -eq [IntPtr]::Zero) { Write-Output "window $class not found"; return }
+            [W]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep -Milliseconds 700
+            $r = New-Object W+R
+            [W]::GetWindowRect($h, [ref]$r) | Out-Null
+            $bmp = New-Object System.Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+            $bmp.Save("dist/screenshots/$name.png")
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            # copy in the log (base64 between markers) for viewers without artifact access
+            Write-Output "BISR-SCREENSHOT-BEGIN $name"
+            [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output $_ }
+            Write-Output "BISR-SCREENSHOT-END $name"
+          }
+          $rom = "`"$env:RUNNER_TEMP/bisr-smoke/synthetic.nds`""
+          $p = Start-Process "$app/BISR.exe" -ArgumentList $rom -PassThru
+          Start-Sleep -Seconds 8
+          Shot "launcher" "BISRMain"
           Stop-Process -Id $p.Id -Force
+          foreach ($page in @(@(1, "settings-display"), @(2, "settings-sound"), @(3, "settings-touchscreen"))) {
+            $p = Start-Process "$app/BISR.exe" -ArgumentList @($rom, "--settings-page", $page[0]) -PassThru
+            Start-Sleep -Seconds 6
+            Shot $page[1] "BISRSettings"
+            Stop-Process -Id $p.Id -Force
+          }
+          Copy-Item dist/screenshots/launcher.png dist/launcher-screenshot.png -ErrorAction SilentlyContinue
       - name: Upload BISR-Windows-x64
         uses: actions/upload-artifact@v4
         with:
@@ -203,5 +227,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: launcher-screenshot
-          path: dist/launcher-screenshot.png
+          path: |
+            dist/launcher-screenshot.png
+            dist/screenshots/*.png
           if-no-files-found: ignore

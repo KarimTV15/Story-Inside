@@ -137,6 +137,8 @@ def main():
     ap.add_argument("--skip-check", action="store_true", help="do not check the ROM version")
     ap.add_argument("--arm7-bios", default=None,
                     help="your own ARM7 BIOS dump (16 KiB); only needed for a ROM whose secure area is encrypted")
+    # BISR 0.2.6: the compiler is no longer in the package; BISR.exe downloads it into its data folder
+    ap.add_argument("--devkit", default=None, help="w64devkit folder (contains bin/gcc.exe); default <root>/tools/w64devkit")
     a = ap.parse_args()
 
     root = Path(a.root).resolve()
@@ -145,7 +147,7 @@ def main():
     tools = root / "tools"
     dsd = tools / "dsd.exe"
     ninja = tools / "ninja.exe"
-    devkit = tools / "w64devkit" / "bin"
+    devkit = (Path(a.devkit).resolve() if a.devkit else tools / "w64devkit") / "bin"
     gcc = devkit / "gcc.exe"
     sdl = find_sdl(root)
     stage("tools")

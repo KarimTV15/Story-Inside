@@ -110,12 +110,37 @@ struct ToolCheck {
     std::string name;
     bool ok = false;
     std::string detail;
+    bool download = false;   // BISR 0.2.6: missing, but BISR.exe can download it
 };
 
-// Checks the bundled build tools. With tools/manifest.txt ("<sha256>  <path>" lines, written when
+// BISR 0.2.6: the C compiler (w64devkit: GCC, binutils, Mingw-w64) is not part of the package.
+// BISR.exe downloads this exact file from the project's official release on the first build,
+// checks its SHA-256 and extracts it into the data folder. Not redistributing it means BISR
+// does not convey GPL-licensed binaries (see docs/LEGAL.md). Must match scripts/windows_tools.json.
+struct DevkitSpec {
+    std::string_view version, url, sha256, file_name;
+    std::uint64_t size;
+};
+inline constexpr DevkitSpec kDevkit{
+    "2.11.0",
+    "https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe",
+    "54c2bb9962e8a30c8270e34c5efc3d5fee579f53087fa7d435b95fbba2af7b2b",
+    "w64devkit-x64-2.11.0.7z.exe",
+    68801240,
+};
+// The w64devkit folder (contains bin/gcc.exe): <install>/tools/w64devkit if a developer put one
+// there, else <data>/toolchain/w64devkit-<version>/w64devkit (where BISR.exe extracts it).
+fs::path devkit_dir(const Paths& paths);
+fs::path devkit_download_dir(const Paths& paths);   // <data>/toolchain/w64devkit-<version>
+
+// Checks the build tools. With tools/manifest.txt ("<sha256>  <path>" lines, written when
 // the package is made) every listed file must exist; verify_hashes also compares every hash.
-std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes);
+// The compiler is looked for in `devkit` (see devkit_dir); its check has download = true when
+// it is missing, so the window can offer to download it.
+std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes, const fs::path& devkit);
 bool all_ok(const std::vector<ToolCheck>& checks);
+// BISR 0.2.6: everything is there except tools BISR.exe can download
+bool only_downloads_missing(const std::vector<ToolCheck>& checks);
 
 // ---------------------------------------------------------------- saves
 // Copies the save into <saves>/backups/bis-<stamp>.sav unless the newest backup is identical,

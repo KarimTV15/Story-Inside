@@ -249,7 +249,7 @@ const std::vector<Setting>& settings_schema() {
         {"filter", "Pixel filter", "Sharp keeps the original pixels.", {{"sharp", "Sharp"}, {"smooth", "Smooth"}},
          "Display"},
         {"volume", "Volume", "Sound volume.",
-         {{"100", "100 %"}, {"80", "80 %"}, {"60", "60 %"}, {"40", "40 %"}, {"20", "20 %"}, {"0", "Muted"}}},
+         {{"100", "100 %"}, {"80", "80 %"}, {"60", "60 %"}, {"40", "40 %"}, {"20", "20 %"}, {"0", "Muted"}}, "Sound"},
         {"text_speed", "Text speed", "Dialogue only; the game itself keeps its speed.",
          {{"1", "Original"}, {"1.5", "1.5x"}, {"2", "2x"}, {"instant", "Instant"}}},
         {"ff_speed", "Fast forward speed", "Hold Tab while playing.", {{"3", "3x"}, {"2", "2x"}, {"4", "4x"}}},
@@ -273,14 +273,15 @@ const std::vector<Setting>& settings_schema() {
           {"spanish", "Espa\xC3\xB1" "ol"}}},
         {"vsync", "VSync", "Sync the picture to the monitor (no tearing). Off: paced by the sound.",
          {{"0", "Off"}, {"1", "On"}}},
-        {"show_fps", "Show FPS", "Game rate, drawn frames, frame time, sound underruns (F8). The game "
-                                 "always runs at the DS rate (59.8 Hz).",
+        {"show_fps", "Show FPS", "Game rate, drawn frames, frame time; sound queue, delay, underruns (F8). "
+                                 "The game always runs at the DS rate (59.8 Hz).",
          {{"1", "On"}, {"0", "Off"}}},
         {"audio_buffer", "Sound buffer", "Larger = fewer crackles on a slow PC, slightly more sound delay.",
-         {{"8", "Normal (135 ms)"}, {"5", "Small (85 ms)"}, {"12", "Large (200 ms)"}, {"16", "Very large (270 ms)"}}},
+         {{"8", "Normal (135 ms)"}, {"5", "Small (85 ms)"}, {"12", "Large (200 ms)"}, {"16", "Very large (270 ms)"}},
+         "Sound"},
         {"audio_interp", "Sound interpolation", "Original: like the DS. Smooth: softer high tones, slightly "
                                                 "different sound.",
-         {{"0", "Original (DS)"}, {"1", "Smooth"}}},
+         {{"0", "Original (DS)"}, {"1", "Smooth"}}, "Sound"},
         {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
          {{"2048", "On"}, {"0", "Off"}}},
     };
@@ -288,7 +289,7 @@ const std::vector<Setting>& settings_schema() {
 }
 
 const std::vector<std::string_view>& settings_sections() {
-    static const std::vector<std::string_view> s{"General", "Display", "Touchscreen / Accessibility"};
+    static const std::vector<std::string_view> s{"General", "Display", "Sound", "Touchscreen / Accessibility"};
     return s;
 }
 
@@ -379,7 +380,18 @@ std::vector<std::string> play_command_args(const BuildCheck& build, const fs::pa
 
 // ---------------------------------------------------------------- tools
 
-std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes) {
+fs::path devkit_download_dir(const Paths& paths) {
+    return paths.data / "toolchain" / ("w64devkit-" + std::string(kDevkit.version));
+}
+
+fs::path devkit_dir(const Paths& paths) {
+    std::error_code ec;
+    const auto bundled = paths.install / "tools" / "w64devkit";
+    if (fs::exists(bundled / "bin" / "gcc.exe", ec)) return bundled;
+    return devkit_download_dir(paths) / "w64devkit";
+}
+
+std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes, const fs::path& devkit) {
     std::vector<ToolCheck> out;
     std::error_code ec;
     auto need = [&](const std::string& name, const fs::path& p) {
@@ -392,7 +404,12 @@ std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hash
     need("Python", "tools/python/python.exe");
     need("dsd", "tools/dsd.exe");
     need("Ninja", "tools/ninja.exe");
-    need("GCC (w64devkit)", "tools/w64devkit/bin/gcc.exe");
+    {
+        ToolCheck c{"GCC (w64devkit " + std::string(kDevkit.version) + ")", fs::exists(devkit / "bin" / "gcc.exe", ec), {}};
+        c.detail = c.ok ? path_utf8(devkit) : "not downloaded yet (" + path_utf8(devkit) + ")";
+        c.download = !c.ok;
+        out.push_back(std::move(c));
+    }
     bool sdl = false;
     if (fs::exists(install / "tools", ec)) {
         for (const auto& d : fs::directory_iterator(install / "tools", ec)) {
@@ -436,6 +453,16 @@ std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hash
 
 bool all_ok(const std::vector<ToolCheck>& checks) {
     return std::all_of(checks.begin(), checks.end(), [](const ToolCheck& c) { return c.ok; });
+}
+
+bool only_downloads_missing(const std::vector<ToolCheck>& checks) {
+    bool any = false;
+    for (const auto& c : checks) {
+        if (c.ok) continue;
+        if (!c.download) return false;
+        any = true;
+    }
+    return any;
 }
 
 // ---------------------------------------------------------------- saves

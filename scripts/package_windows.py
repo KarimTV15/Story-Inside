@@ -33,8 +33,10 @@ How to use
    Supported: Europe, game code CLJP, revision 0, 134,217,728 bytes,
               SHA-1 5F35BFBF79A0947740795DD770D99E8EEA3AC85E.
    The USA version (CLJE) is recognised but cannot be built yet.
-4. Click BUILD GAME. BISR translates the game's code from your ROM to C and compiles it with
-   the bundled tools. This takes a few minutes the first time.
+4. Click BUILD GAME. BISR translates the game's code from your ROM to C and compiles it.
+   The first time, BISR asks to download the C compiler (w64devkit {w64ver}, about 69 MB)
+   from its official GitHub release; it checks the file's SHA-256 before using it. This
+   takes a few minutes once.
 5. Click PLAY.
 
 Your ROM stays where it is and is only read. Everything BISR makes (the built game, saves,
@@ -42,9 +44,10 @@ logs, settings) goes to %LOCALAPPDATA%\\BISR. To keep it next to BISR.exe instea
 empty file named portable.txt in this folder.
 
 This package contains no game data and no game code. Build tools included unchanged (see
-tools\\manifest.txt for versions, sources and SHA-256 of every file): dsd, Ninja, w64devkit
-(GCC), SDL 3, Python. Their licenses are in the licenses folder; BISR itself is GPL-3.0-only
-(licenses\\BISR-LICENSE.txt) and based on bis-recomp by DenisTRW.
+tools\\manifest.txt for versions, sources and SHA-256 of every file): dsd, Ninja, SDL 3,
+Python. Their licenses are in the licenses folder; BISR itself is GPL-3.0-only
+(licenses\\BISR-LICENSE.txt) and based on bis-recomp by DenisTRW. The compiler
+(w64devkit: GCC, binutils, Mingw-w64) is not included; BISR.exe downloads it, see step 4.
 
 Problems? Click Log, then "Open logs folder", and attach build-*.log or game.log to your
 report. The logs contain file paths and hashes but no game data.
@@ -69,13 +72,10 @@ SHA-256 of the downloads: scripts/windows_tools.json in the BISR source):
 
 {tools}
 
-w64devkit contains GPL-3.0 programs (GCC, binutils, GNU make and others). Their complete
-corresponding source code is the source archives named by the w64devkit {w64ver} build
-recipe (https://github.com/skeeto/w64devkit/tree/v{w64ver}), downloadable from the GNU
-project (https://ftp.gnu.org/gnu/) and the mingw-w64 project
-(https://sourceforge.net/projects/mingw-w64/files/).
-If one of these locations stops working, please report it at
-https://github.com/KarimTV15/Story-Inside/issues.
+Not bundled: w64devkit {w64ver} (GCC, binutils, Mingw-w64, GNU make and others; GPL-3.0 and
+other licences). BISR.exe downloads it from its author's release on the user's PC:
+  {w64url}
+Its source code and build recipe: https://github.com/skeeto/w64devkit/tree/v{w64ver}
 """
 
 
@@ -96,14 +96,16 @@ def generated_texts(version):
     """README.txt, VERSION.txt, CHANGELOG.txt and SOURCES.txt (CRLF line endings)."""
     import json
     tools = json.loads((ROOT / "scripts" / "windows_tools.json").read_text(encoding="utf-8"))["tools"]
-    w64 = next((t["version"] for t in tools if t["name"].startswith("w64devkit")), "?")
-    lines = "\n".join(f"  {t['name']} {t['version']} ({t['license']})\n    {t['url']}" for t in tools)
+    w64t = next((t for t in tools if t["name"].startswith("w64devkit")), {"version": "?", "url": "?"})
+    w64 = w64t["version"]
+    lines = "\n".join(f"  {t['name']} {t['version']} ({t['license']})\n    {t['url']}" for t in tools
+                      if t.get("bundle", True))
     commit = git_commit()
     texts = {
-        "README.txt": README.format(version=version),
+        "README.txt": README.format(version=version, w64ver=w64),
         "VERSION.txt": f"BISR {version}\ncommit {commit}\n",
         "CHANGELOG.txt": (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"),
-        "SOURCES.txt": SOURCES.format(version=version, commit=commit, tools=lines, w64ver=w64),
+        "SOURCES.txt": SOURCES.format(version=version, commit=commit, tools=lines, w64ver=w64, w64url=w64t["url"]),
     }
     return {k: v.replace("\r\n", "\n").replace("\n", "\r\n") for k, v in texts.items()}
 
@@ -160,6 +162,11 @@ def main():
     bad += [k for k in files if re.search(r"\.(nds|srl|dsi|sav|dsv)$", k, re.IGNORECASE)]
     if bad:
         sys.exit("refusing to package files that look like game data or generated game code:\n  " + "\n  ".join(bad))
+
+    # BISR 0.2.6: the compiler (GPL) is downloaded by BISR.exe, never redistributed in the zip
+    gpl = [arc for arc in files if arc.startswith("tools/w64devkit/")]
+    if gpl:
+        sys.exit(f"refusing to package w64devkit ({len(gpl)} files): BISR.exe downloads it on the user's PC")
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

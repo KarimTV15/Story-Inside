@@ -5,7 +5,8 @@ Usage: python scripts/fetch_windows_tools.py --dest <folder> [--cache <folder>]
 
 Only the official download locations listed in windows_tools.json are used. A download whose
 hash differs is deleted and the script stops; nothing unverified is ever unpacked.
-w64devkit is a 7-Zip archive: `7z` (or 7z.exe / 7za) must be on PATH.
+Tools with "bundle": false (w64devkit since 0.2.6) are skipped: BISR.exe downloads them.
+A tool of kind 7z needs `7z` (or 7z.exe / 7za) on PATH.
 """
 import argparse, hashlib, json, shutil, subprocess, sys, tempfile, urllib.request, zipfile
 from pathlib import Path
@@ -109,10 +110,14 @@ def main():
     cache = Path(a.cache).resolve() if a.cache else dest / ".tool-cache"
     cache.mkdir(parents=True, exist_ok=True)
     spec = json.loads((HERE / "windows_tools.json").read_text(encoding="utf-8"))
+    bundled = [t for t in spec["tools"] if t.get("bundle", True)]
     for tool in spec["tools"]:
+        if tool not in bundled:   # BISR 0.2.6: downloaded by BISR.exe on the user's PC instead
+            print(f"{tool['name']} {tool['version']}: not bundled (BISR.exe downloads it)")
+            continue
         print(f"{tool['name']} {tool['version']}")
         unpack(tool, download(tool, cache), dest)
-    write_manifest(dest, spec["tools"])
+    write_manifest(dest, bundled)
 
 
 if __name__ == "__main__":

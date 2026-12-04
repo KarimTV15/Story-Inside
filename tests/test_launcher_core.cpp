@@ -191,22 +191,49 @@ TEST_CASE("launcher: 0.2.4 display and touchscreen settings") {
 
 TEST_CASE("launcher: toolchain check with manifest") {
     auto inst = fresh_dir("bisr_test_tools");
-    auto checks = check_toolchain(inst, false);
+    const fs::path devkit = inst / "tools/w64devkit";
+    auto checks = check_toolchain(inst, false, devkit);
     CHECK(!all_ok(checks));
+    CHECK(!only_downloads_missing(checks));   // the package itself is incomplete
     for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
                           "tools/dsd.exe", "tools/ninja.exe", "tools/w64devkit/bin/gcc.exe",
                           "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
         write(inst / f, f);
     }
-    CHECK(all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, true, devkit)));
     write(inst / "tools/manifest.txt", "# test\n" + file_sha256(inst / "tools/dsd.exe") + "  tools/dsd.exe\n");
-    CHECK(all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, true, devkit)));
     write(inst / "tools/dsd.exe", "changed");
-    CHECK(all_ok(check_toolchain(inst, false)));
-    CHECK(!all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, false, devkit)));
+    CHECK(!all_ok(check_toolchain(inst, true, devkit)));
     fs::remove(inst / "tools/dsd.exe");
-    CHECK(!all_ok(check_toolchain(inst, false)));
+    CHECK(!all_ok(check_toolchain(inst, false, devkit)));
     fs::remove_all(inst);
+}
+
+TEST_CASE("launcher: compiler is downloaded into the data folder (0.2.6)") {
+    auto root = fresh_dir("bisr_test_devkit");
+    Paths p{root / "app", root / "data", false};
+    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
+                          "tools/dsd.exe", "tools/ninja.exe", "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
+        write(p.install / f, f);
+    }
+    // not bundled: the download location in the data folder, versioned
+    CHECK(devkit_download_dir(p) == p.data / "toolchain" / ("w64devkit-" + std::string(kDevkit.version)));
+    CHECK(devkit_dir(p) == devkit_download_dir(p) / "w64devkit");
+    auto checks = check_toolchain(p.install, false, devkit_dir(p));
+    CHECK(!all_ok(checks));
+    CHECK(only_downloads_missing(checks));    // the window offers the download
+    write(devkit_dir(p) / "bin/gcc.exe", "gcc");
+    CHECK(all_ok(check_toolchain(p.install, false, devkit_dir(p))));
+    // a developer's bundled copy in <install>/tools wins
+    write(p.install / "tools/w64devkit/bin/gcc.exe", "gcc");
+    CHECK(devkit_dir(p) == p.install / "tools" / "w64devkit");
+    // the pinned file matches scripts/windows_tools.json
+    const std::string json = read(fs::path(BISR_SOURCE_DIR) / "scripts/windows_tools.json");
+    CHECK(json.find(std::string(kDevkit.url)) != std::string::npos);
+    CHECK(json.find(std::string(kDevkit.sha256)) != std::string::npos);
+    fs::remove_all(root);
 }
 
 TEST_CASE("launcher: save backups skip duplicates and keep the newest") {
