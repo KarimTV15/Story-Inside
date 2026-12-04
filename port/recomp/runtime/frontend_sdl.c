@@ -105,9 +105,15 @@ static int audio_buffer_frames = 8;  /* BISR: BIS_AUDIO_BUFFER, see frontend_pac
 static uint64_t ff_frame;
 /* BISR: statistics for the FPS display */
 static uint64_t stat_t0, stat_presents, stat_underruns, stat_frame_ns_sum, stat_last_present_ns;
+static uint64_t stat_dropped;          /* BISR 0.2.6: frames of sound dropped (queue far too full) */
 static int show_hints = 1;           /* BISR: BIS_HINTS, on-screen control hints */
 static char stat_text[160];
+static char stat_audio[160];         /* BISR 0.2.6: second line of the F8 display (sound) */
 static int display_hz;
+static char audio_error[96];         /* BISR 0.2.6: why there is no sound (F8, game.log) */
+static int audio_device_frames, audio_device_rate;   /* device buffer, for the latency estimate */
+static int audio_fade_in;            /* BISR 0.2.6: samples left in a fade-in after a gap */
+#define AUDIO_FADE_SAMPLES 64        /* ~2 ms at 32728 Hz */
 
 /* Einstellungen vom Launcher (Umgebungsvariablen):
  *   BIS_SCALE=1..4      Fenstergröße als Vielfaches von 256x384 (Standard 2, passt sich dem Bildschirm an)
@@ -129,7 +135,8 @@ int frontend_init(void) {
     overlay_manual = -1;
     mouse_touching = 0;
     mouse_seen_ns = cursor_seen_ns = 0;
-    stat_text[0] = 0;
+    stat_text[0] = stat_audio[0] = audio_error[0] = 0;
+    audio_device_frames = audio_device_rate = audio_fade_in = 0;
     SDL_memset(&host_in, 0, sizeof host_in);
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 0; }
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) fprintf(stderr, "Controller: %s\n", SDL_GetError());
@@ -137,7 +144,11 @@ int frontend_init(void) {
         const char *layout = SDL_getenv("BIS_PAD_LAYOUT");
         if (layout && SDL_strcasecmp(layout, "label") == 0) pad_layout = PAD_LAYOUT_LABEL;
     }
-    if (!env_int("BIS_MUTE", 0) && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+    if (env_int("BIS_MUTE", 0)) SDL_strlcpy(audio_error, "sound off (setting)", sizeof audio_error);
+    else if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_snprintf(audio_error, sizeof audio_error, "no sound: %s", SDL_GetError());
+        fprintf(stderr, "[audio] %s\n", audio_error);
+    } else {
         SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 32728 };
         audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
         if (audio) {
@@ -146,8 +157,17 @@ int frontend_init(void) {
             if (vol > 100) vol = 100;
             SDL_SetAudioStreamGain(audio, (float)vol / 100.0f);
             SDL_ResumeAudioStreamDevice(audio);
+            /* BISR 0.2.6: the device's own buffer adds to the delay; SDL resamples 32728 Hz to
+             * the device rate with its own resampler. */
+            SDL_AudioSpec dev;
+            if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(audio), &dev, &audio_device_frames)) {
+                audio_device_rate = dev.freq;
+                fprintf(stderr, "[audio] device %d Hz, %d frames per buffer\n", dev.freq, audio_device_frames);
+            }
+        } else {
+            SDL_snprintf(audio_error, sizeof audio_error, "no sound: %s", SDL_GetError());
+            fprintf(stderr, "[audio] %s\n", audio_error);
         }
-        else fprintf(stderr, "Ton: %s\n", SDL_GetError());
     }
     audio_buffer_frames = env_int("BIS_AUDIO_BUFFER", 8);   /* BISR */
     if (audio_buffer_frames < 4) audio_buffer_frames = 4;
@@ -362,6 +382,19 @@ static void draw_screens(void) {
         int w = 0, h = 0;
         SDL_GetRenderOutputSize(ren, &w, &h);
         draw_text_box((float)w - (float)SDL_strlen(stat_text) * 8.0f - 8.0f, 8, stat_text);
+        if (stat_audio[0])   /* BISR 0.2.6 */
+            draw_text_box((float)w - (float)SDL_strlen(stat_audio) * 8.0f - 8.0f, 24, stat_audio);
+    }
+}
+
+/* BISR 0.2.6: after a gap in the sound (queue ran dry and was refilled with silence, or samples
+ * were dropped) the next samples start at full level next to silence: an audible click. Fade
+ * them in over AUDIO_FADE_SAMPLES instead. Only after such a gap; normal output is untouched. */
+static void audio_apply_fade(int16_t *buf, int n) {
+    for (int i = 0; i < n && audio_fade_in > 0; i++, audio_fade_in--) {
+        int k = AUDIO_FADE_SAMPLES - audio_fade_in;   /* 0 .. AUDIO_FADE_SAMPLES-1 */
+        buf[i * 2] = (int16_t)(buf[i * 2] * k / AUDIO_FADE_SAMPLES);
+        buf[i * 2 + 1] = (int16_t)(buf[i * 2 + 1] * k / AUDIO_FADE_SAMPLES);
     }
 }
 
@@ -369,6 +402,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
     if (ff_active && (++ff_frame % (uint64_t)ff_speed) != 0) {   /* BISR: skipped while fast forwarding */
         static int16_t drop[4096 * 2];
         sound_take_samples(drop, 4096);
+        audio_fade_in = AUDIO_FADE_SAMPLES;   /* BISR 0.2.6: sound resumes after a gap */
         fps_frames++;
         return;
     }
@@ -399,7 +433,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
     {
         static int16_t buf[4096 * 2];
         int n = sound_take_samples(buf, 4096);
-        if (ff_active) n = 0;   /* BISR: no sped-up sound while fast forwarding */
+        if (ff_active) { n = 0; audio_fade_in = AUDIO_FADE_SAMPLES; }   /* BISR: no sped-up sound while fast forwarding */
         if (audio && n) {
             int queued = SDL_GetAudioStreamQueued(audio);
             if (queued == 0) {
@@ -410,9 +444,15 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
                 static int16_t silence[32728 / 60 * 8 * 2];
                 int frames = audio_buffer_frames / 2;
                 SDL_PutAudioStreamData(audio, silence, (int)(32728 / 60) * 4 * frames);
+                audio_fade_in = AUDIO_FADE_SAMPLES;
             }
-            if (queued < (int)AUDIO_TARGET_BYTES * 3)   /* Notbremse: weit mehr als das Polster */
+            if (queued < (int)AUDIO_TARGET_BYTES * 3) {   /* Notbremse: weit mehr als das Polster */
+                audio_apply_fade(buf, n);
                 SDL_PutAudioStreamData(audio, buf, n * 4);
+            } else {
+                stat_dropped++;
+                audio_fade_in = AUDIO_FADE_SAMPLES;
+            }
         }
     }
 
@@ -430,12 +470,23 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
         char hz[24] = "";
         if (display_hz) SDL_snprintf(hz, sizeof hz, "  display %d Hz", display_hz);
         unsigned clips = (unsigned)sound_take_clip_count();   /* BISR 0.2.5 */
-        SDL_snprintf(stat_text, sizeof stat_text, "game %.1f Hz  draw %.1f fps  %.1f ms  underruns %u  clip %u%s%s",
-                     game_hz, render_fps, ms, (unsigned)stat_underruns, clips, hz, ff_active ? "  FF" : "");
+        SDL_snprintf(stat_text, sizeof stat_text, "game %.1f Hz  draw %.1f fps  %.1f ms%s%s",
+                     game_hz, render_fps, ms, hz, ff_active ? "  FF" : "");
+        /* BISR 0.2.6: sound line: queue fill against the "Sound buffer" target, estimated delay
+         * (queue + one device buffer), underruns, dropped frames, clipped samples */
+        if (audio) {
+            int queued = SDL_GetAudioStreamQueued(audio);
+            double queue_ms = queued / (32728.0 * 4.0) * 1000.0;
+            double dev_ms = audio_device_rate > 0 ? audio_device_frames * 1000.0 / audio_device_rate : 0.0;
+            SDL_snprintf(stat_audio, sizeof stat_audio,
+                         "sound %.0f ms (%d%% of buffer)  delay ~%.0f ms  underruns %u  dropped %u  clip %u",
+                         queue_ms, (int)(queued * 100.0 / AUDIO_TARGET_BYTES), queue_ms + dev_ms,
+                         (unsigned)stat_underruns, (unsigned)stat_dropped, clips);
+        } else SDL_strlcpy(stat_audio, audio_error[0] ? audio_error : "no sound", sizeof stat_audio);
         /* BISR: sound problems also go to game.log, so a play test report shows their cause */
-        if (stat_underruns || clips)
-            fprintf(stderr, "[audio] %u underrun(s), %u clipped sample(s) in the last second\n",
-                    (unsigned)stat_underruns, clips);
+        if (stat_underruns || clips || stat_dropped)
+            fprintf(stderr, "[audio] %u underrun(s), %u dropped frame(s), %u clipped sample(s) in the last second\n",
+                    (unsigned)stat_underruns, (unsigned)stat_dropped, clips);
         if (show_fps) {
             char title[200];
             SDL_snprintf(title, sizeof title, "Mario & Luigi: Bowser's Inside Story - PC (prototype) - %.1f fps%s",
@@ -447,6 +498,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
         stat_presents = 0;
         stat_frame_ns_sum = 0;
         stat_underruns = 0;
+        stat_dropped = 0;
     }
 }
 
