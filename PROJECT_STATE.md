@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | 0.2.4-preview (PC experience): not yet - see the Actions tab for the run of this commit; not claimed until checked. `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | 0.2.5-preview: `e11e43c` (stability, sound, legal docs, README; includes all of 0.2.4): run 47245770738, all 6 jobs passed. The commit with the reproducible package (`04b44b8`) and this commit: see the Actions tab; not claimed here until checked. Earlier 0.2.4/0.2.5 commits failed: `84f71fe`, `d88c7ed` (headless build: implicit declarations; macOS frontend test), `f332d6e` (macOS frontend test only); fixed in `f332d6e` and `c0a348d`. `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## Windows app status (BISR.exe)
@@ -66,13 +66,19 @@ commit as the work it describes, so it cannot name its own hash.
 | 0.2.4: Immersive 16:9 / Main + overlay, backdrop, overlay auto/F9, main screen following POWCNT1 | Unit tests (`port_input_map`) and integration test of the real SDL frontend with the offscreen driver (`port_frontend_sdl`, pixel checks + screenshots of a synthetic test pattern); **untested in game** |
 | 0.2.4: Controller stylus (R3 mode, touch/drag, rapid tap, circle) | Unit tests and `port_frontend_sdl` with an SDL virtual gamepad (incl. Up while touching); **untested in game and with a physical controller** |
 | 0.2.4: FPS display (game Hz, draw fps, frame time, underruns, display Hz) | Built and drawn in the integration test; values **not checked in game** |
+| 0.2.5: crash-safe saves (temp file, flush, rename; recovery of a complete `.tmp`), UTF-8 paths on Windows | Unit test `port_save` (incl. a non-ASCII file name, on Linux, macOS, Windows MinGW in CI); **untested in game** |
+| 0.2.5: input released on focus loss and controller unplug | `port_frontend_sdl`; **untested in game** |
+| 0.2.5: sound modulation (vibrato/tremolo), portamento, pitch sweep, interpolation option, clip counter, VSync off below 59.5 Hz | Unit test `port_sound` with a synthetic sound bank (the effect checks fail on the 0.2.4 code); effect scaling from community format docs, **not compared with hardware; untested in game** |
+| 0.2.5: all tests under AddressSanitizer + UndefinedBehaviorSanitizer | Linux, locally (dev container), 10/10 |
+| 0.2.5: reproducible package | Two local packagings and two clean MinGW builds of BISR.exe byte-identical; CI's compiler is not pinned |
 | 0.2.4: mini-game auto-complete/skip, true widescreen 3D, simulation above 59.83 Hz | **Not implemented**, reasons in `docs/PC_EXPERIENCE.md` |
 
 ## Gameplay milestone
 
-Unchanged from upstream: opening scene and field. BISR has not yet run the
-game. The next step needs the ROM owner: build on Windows per
-`docs/ROM_AND_WINDOWS_BUILD.md`, play, and report how far it gets.
+The owner built and ran the game with 0.2.2 (about 18,700 frames: boot, field,
+3D, save loaded). Nothing from 0.2.3, 0.2.4 or 0.2.5 has been run with the game yet.
+The next step needs the ROM owner: build 0.2.5, play, and report how far it gets
+(`logs\game.log`, F8 display for sound underruns and clipping).
 
 ## Supported ROM
 
@@ -100,7 +106,16 @@ accepted only after every code module matched during the build; see
 - In-game save/load: the 8 KiB backup model is unit-tested and the windowed
   build now always keeps a save file; saving from the game menu is not yet
   verified with the ROM.
-- Sound: upstream notes missing vibrato/portamento and crackling.
+- Sound: vibrato/portamento/sweep implemented in 0.2.5 (synthetic tests only);
+  sound capture (echo) missing; whether crackling remains needs a play test.
+- **GitHub release blocked** (not published): the zip bundles GCC/binutils
+  (GPL-3.0) without BISR hosting their corresponding source (GPLv3 §6), and the
+  distribution status of `port/config/eur` metadata has had no legal review. See
+  `docs/LEGAL.md`. Options: mirror the exact w64devkit 2.11.0 source next to the
+  release, or have BISR.exe download the toolchain instead of bundling it.
+- Repository settings (description, topics, private vulnerability reporting)
+  could not be changed from the dev container; owner to set them.
+- Issue/PR templates take effect on GitHub once they reach the default branch (`main`).
 - Linux/macOS game build: the runtime builds there, but `setup_game.py` and
   the `.bat` scripts are Windows-only.
 - Untranslated instructions: upstream reports ~0.4 % of functions not fully
