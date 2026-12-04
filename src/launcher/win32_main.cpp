@@ -880,7 +880,7 @@ LRESULT CALLBACK settings_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-void open_settings(std::size_t page = 0) {
+void open_settings(std::size_t first_page = 0) {
     static bool registered = false;
     if (!registered) {
         WNDCLASSW wc{};
@@ -952,7 +952,7 @@ void open_settings(std::size_t page = 0) {
     GetClientRect(g_settings, &cr);
     MoveWindow(ok, cr.right - px(220), cr.bottom - px(42), px(100), px(30), TRUE);
     MoveWindow(cancel, cr.right - px(112), cr.bottom - px(42), px(100), px(30), TRUE);
-    show_settings_page(page < sections.size() ? page : 0);
+    show_settings_page(first_page < sections.size() ? first_page : 0);
     EnableWindow(g.wnd, FALSE);
     ShowWindow(g_settings, SW_SHOW);
 }

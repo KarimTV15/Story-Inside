@@ -20,11 +20,13 @@ if "--gcc" in sys.argv:
 def esc(p):
     return str(p).replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
 
-# BISR: quoted, so folders with spaces (C:\Users\First Last\...) work
+# BISR: quoted, so folders with spaces (C:\Users\First Last\...) work. BISR 0.2.6: $in and
+# $out are NOT quoted here - Ninja quotes paths with spaces itself, and quoting twice broke
+# them (found by the package smoke test in a folder with a space).
 lines = [
     f'cflags = {opt} -w -fno-strict-aliasing -DRC_TRACE "-I{inc}" "-I{rc}"',
     "rule cc",
-    f'  command = "{gcc}" $cflags -c "$in" -o "$out"',
+    f'  command = "{gcc}" $cflags -c $in -o $out',
     "  description = CC $in",
     "",
 ]

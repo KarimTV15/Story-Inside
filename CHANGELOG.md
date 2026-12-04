@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 
+### Added / fixed (develop) - 0.2.6-preview "sound, compiler download, legal" (untested in game)
+- **Echo**: investigated, not added. The game never starts the DS capture units
+  that make echo/reverb (`SND_SetupCapture` is not in its code; only NitroSystem's
+  capture init/stop helpers are linked). An invented delay would be less faithful.
+  Evidence in `docs/AUDIO.md`.
+- **Sound effects corrected** (`sound.c`, BISR: comments), checked against the
+  independent SSEQPlayer: pan modulation was 64 times too weak; pitch sweep (0xE3)
+  now switches portamento on and does nothing while portamento is off; portamento
+  with time 0 is counted in sequence ticks; tied notes restart the LFO and
+  recompute the sweep; total volume is clamped at full volume (tremolo could make
+  notes louder). Master volume (driver command 23, used by the game in microphone
+  scenes) is now applied. Six new synthetic tests fail on the 0.2.5 code.
+- **Sound output** (`frontend_sdl.c`): sound fades in over 2 ms after a gap
+  (underrun, fast forward, dropped frames), so gaps no longer click. F8 shows a
+  second line: queued sound and buffer use, estimated delay, underruns, dropped
+  frames, clipped samples, or the audio error. The device's rate and buffer size
+  are logged.
+- **Compiler is downloaded, not bundled**: `BISR-Windows-x64.zip` no longer
+  contains w64devkit (GCC, binutils). On the first build BISR.exe asks, downloads
+  the pinned w64devkit 2.11.0 from its official GitHub release, checks SHA-256
+  and unpacks it into its data folder (`BISR.exe --fetch-toolchain` does the same
+  without a window). The package is ~69 MB smaller. Reason: `docs/LEGAL.md`.
+- **Fixed**: building the game failed in folders whose path contains a space
+  (e.g. `C:\Users\First Last`): `gen_ninja.py` quoted `$in`/`$out`, which Ninja
+  already quotes. `gen_ninja.py` also always used the bundled compiler path
+  (new `--gcc`; `setup_game.py --devkit`).
+- **Launcher**: settings have their own *Sound* page.
+- **Legal**: OpenSSL licence added to the package (OpenSSL is part of the
+  bundled Python); package contents table in `THIRD_PARTY_NOTICES.md`; envelope
+  table provenance documented in `docs/CODE_PROVENANCE.md`.
+- **CI**: screenshots of the launcher and three settings pages.
+- Build format 6: builds from 0.2.5 must be rebuilt (corrected sound).
+
 ### Added / fixed (develop) - 0.2.5-preview "stability and release preparation" (untested in game)
 - **Crash-safe saves** (`bisr_io.c`, new): the save is written to `bis.sav.tmp`,
   flushed to disk (`fsync` / `_commit`) and then swapped in with one rename
