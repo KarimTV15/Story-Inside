@@ -7,7 +7,7 @@ Usage: python scripts/package_windows.py --launcher <BISR.exe> --tools <folder w
 <folder with tools/> is what scripts/fetch_windows_tools.py --dest produced.
 Writes <out>/BISR-Windows-x64.zip and <out>/BISR-Windows-x64.zip.sha256.
 """
-import argparse, hashlib, re, shutil, subprocess, sys, zipfile
+import argparse, hashlib, os, re, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +108,18 @@ def generated_texts(version):
     return {k: v.replace("\r\n", "\n").replace("\n", "\r\n") for k, v in texts.items()}
 
 
+
+def zip_time():
+    t = os.environ.get("SOURCE_DATE_EPOCH")
+    if not t:
+        try:
+            t = subprocess.run(["git", "log", "-1", "--format=%ct"], capture_output=True, text=True,
+                               cwd=ROOT, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            t = ""
+    tm = time.gmtime(int(t) if t.isdigit() else 315532800)   # 1980-01-01 if unknown
+    return (max(tm.tm_year, 1980),) + tuple(tm[1:6])
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--launcher", required=True)
@@ -160,11 +172,22 @@ def main():
     for arc, text in sorted(texts.items()):
         sums.append(f"{hashlib.sha256(text.encode()).hexdigest()}  {arc}")
     texts["SHA256SUMS.txt"] = "\r\n".join(sorted(sums, key=lambda l: l[66:])) + "\r\n"
+    # Reproducible zip: fixed order, timestamps and permissions, so the same inputs give the
+    # same bytes. The time is SOURCE_DATE_EPOCH if set, else the commit time.
+    stamp = zip_time()
+
+    def entry(name):
+        zi = zipfile.ZipInfo(top + name, date_time=stamp)
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.create_system = 0
+        zi.external_attr = 0x20   # FILE_ATTRIBUTE_ARCHIVE
+        return zi
+
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for arc, text in sorted(texts.items()):
-            z.writestr(top + arc, text)
+            z.writestr(entry(arc), text.encode(), compresslevel=6)
         for arc, src in sorted(files.items()):
-            z.write(src, top + arc)
+            z.writestr(entry(arc), src.read_bytes(), compresslevel=6)
     h = hashlib.sha256(zpath.read_bytes()).hexdigest()
     (out / "BISR-Windows-x64.zip.sha256").write_text(f"{h}  BISR-Windows-x64.zip\n")
     print(f"{zpath} ({len(files) + 1} files, {zpath.stat().st_size / (1 << 20):.1f} MiB) sha256={h}")

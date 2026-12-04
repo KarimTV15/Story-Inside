@@ -47,9 +47,10 @@ if(WIN32)
     target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid)
     target_compile_definitions(BISR PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     if(MINGW)
-        target_link_options(BISR PRIVATE -municode -static)
+        # No build time in the PE header, so the same compiler and sources give the same EXE.
+        target_link_options(BISR PRIVATE -municode -static -Wl,--no-insert-timestamp)
     elseif(MSVC)
-        target_link_options(BISR PRIVATE /MANIFEST:NO)   # bisr.rc embeds bisr.manifest
+        target_link_options(BISR PRIVATE /MANIFEST:NO /Brepro)   # bisr.rc embeds bisr.manifest
     endif()
     bisr_set_warnings(BISR)
 endif()

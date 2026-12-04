@@ -2,6 +2,50 @@
 
 ## [Unreleased]
 
+### Added / fixed (develop) - 0.2.5-preview "stability and release preparation" (untested in game)
+- **Crash-safe saves** (`bisr_io.c`, new): the save is written to `bis.sav.tmp`,
+  flushed to disk (`fsync` / `_commit`) and then swapped in with one rename
+  (`MoveFileExW` with write-through on Windows). A failed write keeps the save
+  marked dirty and is reported once instead of being lost silently. If `bis.sav`
+  is missing but a complete `.tmp` exists (crash during the very first save), it
+  is used.
+- **Non-ASCII paths on Windows**: ROM, save and install folders whose path has
+  characters outside the ANSI code page (e.g. Cyrillic or Japanese user names)
+  could not be opened. The runtime now reads its command line as UTF-16 and opens
+  files with the wide-character APIs; the soft-reset restart uses `_wexecv`.
+- **Input**: a mouse touch or held stylus button no longer stays "pressed" when the
+  window loses focus; unplugging the last controller resets stylus mode.
+- **Sound**: modulation (vibrato, tremolo, pan LFO; SSEQ 0xCA-0xCD, 0xE0),
+  portamento (0xC9, 0xCE, 0xCF) and pitch sweep (0xE3) are now played; they were
+  parsed and ignored before. New *Sound interpolation* setting (Original (DS) /
+  Smooth). VSync is switched off on monitors slower than 59.5 Hz (caused an
+  underrun every frame). Clipped samples are counted (F8 display, game.log).
+  Details: `docs/AUDIO.md`.
+- **Build**: the headless build (`run_boot.bat`) failed to compile because two
+  includes were inside `#ifdef PLATFORM_SDL`; implicit function declarations are
+  now errors in all CMake builds, and `-w` was removed from the link checks (it
+  hid them). The frontend test uses SDL's dummy video driver on macOS (it failed
+  there since 0.2.4).
+- **Package**: `BISR-Windows-x64.zip` now also contains `README.txt`,
+  `VERSION.txt` (version, commit), `CHANGELOG.txt`, `SOURCES.txt` (source
+  locations of the bundled tools), `SHA256SUMS.txt`, `licenses/LEGAL.md` and
+  `licenses/CODE_PROVENANCE.md`; the version comes from the launcher source
+  instead of a fixed string in CI. The zip is reproducible: fixed file order,
+  timestamps (commit time or `SOURCE_DATE_EPOCH`) and attributes, and BISR.exe is
+  linked without a build timestamp (`--no-insert-timestamp`, MSVC `/Brepro`).
+  Checked locally (two packagings and two clean MinGW builds are byte-identical); CI
+  uses MSYS2's current GCC, so builds made with a newer compiler differ.
+- **Docs**: README rewritten; `docs/LEGAL.md`, `docs/CODE_PROVENANCE.md`,
+  `docs/AUDIO.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue and PR templates.
+- Build format 5: builds from 0.2.4 must be rebuilt.
+- Tests: `port_sound` (new, synthetic sound bank: pitch, vibrato, delay, tremolo,
+  portamento, sweep, interpolation, clip counter, queue; the effect tests fail on
+  the 0.2.4 `sound.c`), atomic save and recovery with a non-ASCII file name,
+  focus loss and controller unplug. All tests also pass under AddressSanitizer
+  and UndefinedBehaviorSanitizer (Linux).
+- BISR: `port/` changes: `bisr_io.c/.h` (new), `arm7_hle.c`, `card.c`,
+  `boot_test.c`, `restart.c`, `frontend_sdl.c`, `sound.c/.h`, build scripts.
+
 ### Added (develop) - 0.2.4-preview "PC experience" (untested in game)
 - **Touch screen with a controller** (virtual stylus, `input_map.c` `stylus_update`):
   R3 toggles stylus mode; left/right stick move the cursor (speed and fine
