@@ -40,10 +40,10 @@
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
+#include "input_map.h"   /* BISR: input_map_xy_buffer (also headless) */
+#include "bisr_io.h"     /* BISR: UTF-8 paths, atomic save (also headless) */
 #ifdef PLATFORM_SDL
 #include "frontend.h"
-#include "input_map.h"   /* BISR: input_map_xy_buffer */
-#include "bisr_io.h"     /* BISR: UTF-8 paths, atomic save */
 #endif
 
 /* Fehlersuche-Schalter, einmal beim Start gelesen (getenv ist zu langsam fuer heisse Pfade) */
