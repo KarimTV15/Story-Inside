@@ -144,6 +144,15 @@ static int test_atomic_file(const char *dir) {
     t = bisr_fopen(tmp, "wb");
     if (t) { fwrite(a, 1, 10, t); fclose(t); }
     if (bisr_read_file(path, r, sizeof r, sizeof r) != -1) { puts("incomplete tmp used"); fail = 1; }
+    /* BISR 0.2.7: a save of the wrong size next to a complete temp file: the temp file wins */
+    t = bisr_fopen(path, "wb");
+    if (t) { fwrite(b, 1, 20, t); fclose(t); }
+    t = bisr_fopen(tmp, "wb");
+    if (t) { fwrite(a, 1, sizeof a, t); fclose(t); }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, a, sizeof r)) { puts("short save + tmp"); fail = 1; }
+    /* ... and without one, the short save is still loaded (the game's checksums decide) */
+    bisr_remove(tmp);
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != 20) { puts("short save not loaded"); fail = 1; }
     bisr_remove(tmp);
     /* writing into a folder that does not exist fails and changes nothing */
     snprintf(bad, sizeof bad, "%s/no_such_dir/x.sav", dir);
@@ -151,6 +160,48 @@ static int test_atomic_file(const char *dir) {
     bisr_remove(path);
     return fail;
 }
+
+/* BISR 0.2.7: crash recovery. A child process saves alternating versions as fast as it can
+ * and is killed (SIGKILL: no cleanup) at a random moment, many times. After every kill the
+ * save must be one complete version - never torn, never missing. POSIX only (fork/kill);
+ * the Windows path uses MoveFileExW with write-through instead of rename. */
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+static int test_kill_during_save(const char *dir, int rounds) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/bisr_kill_test.sav", dir);
+    enum { SIZE = 8192 };
+    static uint8_t v[2][SIZE], r[SIZE + 16];
+    for (int i = 0; i < SIZE; i++) { v[0][i] = (uint8_t)(i * 7 + 1); v[1][i] = (uint8_t)(i * 13 + 5); }
+    if (!bisr_write_file_atomic(path, v[0], SIZE)) return 1;
+    unsigned seed = 12345;
+    int torn = 0, missing = 0;
+    for (int k = 0; k < rounds; k++) {
+        pid_t pid = fork();
+        if (pid < 0) return 1;
+        if (pid == 0) {
+            for (int i = 0;; i++) bisr_write_file_atomic(path, v[i & 1], SIZE);
+        }
+        seed = seed * 1103515245u + 12345u;
+        struct timespec ts = { 0, (long)(seed >> 8) % 3000000L };   /* 0-3 ms */
+        nanosleep(&ts, NULL);
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        long n = bisr_read_file(path, r, sizeof r, SIZE);
+        if (n < 0) missing++;
+        else if (n != SIZE || (memcmp(r, v[0], SIZE) && memcmp(r, v[1], SIZE))) torn++;
+    }
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    bisr_remove(tmp);
+    bisr_remove(path);
+    printf("  kill test: %d kills during saving, %d torn, %d missing\n", rounds, torn, missing);
+    return torn || missing;
+}
+#endif
 
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--read")) {
@@ -162,6 +213,11 @@ int main(int argc, char **argv) {
     char path[1024], cmd[2300];
     snprintf(path, sizeof path, "%s/bisr_test_save.sav", argv[1]);
     if (test_atomic_file(argv[1])) { puts("FEHLER: atomares Schreiben"); return 1; }
+#ifndef _WIN32
+    if (test_kill_during_save(argv[1], 200)) { puts("FEHLER: Spielstand nach Absturz beim Speichern"); return 1; }
+#else
+    puts("  kill test: skipped on Windows (POSIX fork/kill)");
+#endif
     if (phase_write(path)) { puts("FEHLER beim Schreiben"); return 1; }
 #ifdef _WIN32
     /* cmd.exe drops the outer quotes of a command that starts with one */

@@ -110,21 +110,35 @@ int bisr_write_file_atomic(const char *path, const void *data, size_t size) {
     return ok;
 }
 
+static long file_size(FILE *f) {
+    if (fseek(f, 0, SEEK_END) != 0) return -1;
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    return n;
+}
+
+/* the temporary file of an interrupted save, if it is complete (expect bytes) */
+static FILE *complete_tmp(const char *path, size_t expect) {
+    if (expect == 0) return NULL;
+    char *tmp = tmp_name(path);
+    FILE *f = tmp ? bisr_fopen(tmp, "rb") : NULL;
+    if (f && file_size(f) != (long)expect) { fclose(f); f = NULL; }
+    if (f) fprintf(stderr, "  [save] using the complete %s\n", tmp);
+    free(tmp);
+    return f;
+}
+
 long bisr_read_file(const char *path, void *buf, size_t max, size_t expect) {
     FILE *f = bisr_fopen(path, "rb");
     if (!f) {
-        char *tmp = tmp_name(path);
-        if (tmp) {
-            f = bisr_fopen(tmp, "rb");
-            if (f) {
-                fseek(f, 0, SEEK_END);
-                long n = ftell(f);
-                fseek(f, 0, SEEK_SET);
-                if (expect == 0 || n != (long)expect) { fclose(f); f = NULL; }
-                else fprintf(stderr, "  [save] %s fehlt, vollstaendige %s verwendet\n", path, tmp);
-            }
-            free(tmp);
-        }
+        f = complete_tmp(path, expect);   /* crash between writing and replacing on the first save */
+    } else if (expect && file_size(f) != (long)expect) {
+        /* BISR 0.2.7: a save of the wrong size (truncated by an old version or a disk
+         * problem): a complete temp file from an interrupted later save is better */
+        FILE *t = complete_tmp(path, expect);
+        fprintf(stderr, "  [save] %s has %ld bytes, expected %lu%s\n", path, file_size(f),
+                (unsigned long)expect, t ? "" : "; using it anyway");
+        if (t) { fclose(f); f = t; }
     }
     if (!f) return -1;
     long n = (long)fread(buf, 1, max, f);

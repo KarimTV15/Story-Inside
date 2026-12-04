@@ -17,6 +17,11 @@
   - notes of a stopped sequence took over the volume, pan and mute of whatever new
     sequence reused their track slot (e.g. were cut off). They now keep fading with their
     own values, as in SSEQPlayer.
+- **Saves**: if the save file has the wrong size and a complete temporary file from an
+  interrupted later save exists, the complete one is used (a short save without one is
+  still loaded and reported in game.log). New crash test: a process saving in a loop is
+  killed 200 times at random moments; the save is always one complete version (a
+  deliberately non-atomic writer fails it with 53 torn saves). POSIX only.
 - **CI**: new job *Linux sanitizers* runs every test with AddressSanitizer,
   UndefinedBehaviorSanitizer and leak detection (`-DBISR_SANITIZE=ON`).
 
