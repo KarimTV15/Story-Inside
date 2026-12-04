@@ -278,6 +278,9 @@ const std::vector<Setting>& settings_schema() {
          {{"1", "On"}, {"0", "Off"}}},
         {"audio_buffer", "Sound buffer", "Larger = fewer crackles on a slow PC, slightly more sound delay.",
          {{"8", "Normal (135 ms)"}, {"5", "Small (85 ms)"}, {"12", "Large (200 ms)"}, {"16", "Very large (270 ms)"}}},
+        {"audio_interp", "Sound interpolation", "Original: like the DS. Smooth: softer high tones, slightly "
+                                                "different sound.",
+         {{"0", "Original (DS)"}, {"1", "Smooth"}}},
         {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
          {{"2048", "On"}, {"0", "Off"}}},
     };
@@ -347,6 +350,8 @@ std::vector<std::string> Settings::game_args() const {
     a.push_back(get("language"));
     a.emplace_back("--audio-buffer");
     a.push_back(get("audio_buffer"));
+    a.emplace_back("--audio-interp");   // BISR 0.2.5
+    a.push_back(get("audio_interp"));
     // BISR 0.2.4: display and touchscreen options
     for (const char* k : {"overlay", "overlay_pos", "overlay_size", "overlay_opacity", "backdrop", "stylus_speed",
                           "stylus_precise", "touch_assist", "cursor", "hints"}) {

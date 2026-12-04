@@ -182,6 +182,7 @@ TEST_CASE("launcher: 0.2.4 display and touchscreen settings") {
     CHECK(val("--touch-assist") == "1");
     CHECK(val("--cursor") == "never");
     CHECK(val("--hints") == "1");
+    CHECK(val("--audio-interp") == "0");        // 0.2.5: DS behaviour by default
     // every setting belongs to a page of the settings window
     const auto& sections = settings_sections();
     for (const auto& st : settings_schema())

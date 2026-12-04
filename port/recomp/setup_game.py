@@ -106,8 +106,9 @@ def verify_modules(dsd, work, extract, rom_sha1, env):
     return "modules"
 
 
-BUILD_FORMAT = 4   # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
-#                   4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options
+BUILD_FORMAT = 5   # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
+#                   4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options;
+#                   5 = --audio-interp, sound effects, crash-safe saves, UTF-8 paths (0.2.5)
 
 
 def build_info(tag, rom_sha1, exe_sha256, verification, seconds):

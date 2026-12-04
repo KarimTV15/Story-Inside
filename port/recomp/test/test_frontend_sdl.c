@@ -19,6 +19,7 @@
 
 /* stand-ins for the parts of the runtime the frontend asks (sound, ARM7 microphone state) */
 int sound_take_samples(int16_t *out, int max) { (void)out; (void)max; return 0; }
+uint32_t sound_take_clip_count(void) { return 0; }
 static int mic_sampling;
 int arm7_spi_mic_auto_active(void) { return mic_sampling; }
 
@@ -231,7 +232,9 @@ static void test_controller_and_stylus(void) {
 static void test_release_on_focus_loss_and_unplug(void) {
     start("vertical", "auto");
     /* vertical 256x384 at scale 1 in the offscreen driver: bottom screen starts at y = 192 */
-    SDL_Window *w = SDL_GetWindows(NULL) ? SDL_GetWindows(NULL)[0] : NULL;
+    SDL_Window **list = SDL_GetWindows(NULL);
+    SDL_Window *w = list ? list[0] : NULL;
+    SDL_free(list);
     CHECK(w != NULL);
     int ww = 0, wh = 0;
     if (w) SDL_GetWindowSize(w, &ww, &wh);

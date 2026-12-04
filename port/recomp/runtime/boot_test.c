@@ -1523,6 +1523,7 @@ static int take_options(int argc, char **argv) {
                 {"--backdrop", "BIS_BACKDROP"}, {"--stylus-speed", "BIS_STYLUS_SPEED"},
                 {"--stylus-precise", "BIS_STYLUS_PRECISE"}, {"--touch-assist", "BIS_TOUCH_ASSIST"},
                 {"--cursor", "BIS_CURSOR"}, {"--hints", "BIS_HINTS"},
+                {"--audio-interp", "BIS_AUDIO_INTERP"},   /* BISR 0.2.5, read in sound.c */
             };
             int hit = 0;
             for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++)

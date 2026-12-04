@@ -147,7 +147,7 @@ class BuildInfoTests(unittest.TestCase):
             self.assertIn(key, info)
         self.assertEqual(info["rom_sha1"], "AB" * 20)
         self.assertEqual(info["profile"], "eur")
-        self.assertEqual(info["format"], 4)
+        self.assertEqual(info["format"], 5)
         self.assertEqual(info["exe"], "build/pc/bis_pc.exe")
 
 

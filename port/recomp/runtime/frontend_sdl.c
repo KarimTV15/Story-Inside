@@ -208,6 +208,13 @@ int frontend_init(void) {
     {   /* BISR: display refresh rate (reported, the game itself always runs at 59.83 Hz) */
         const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
         if (dm && dm->refresh_rate > 0.0f) display_hz = (int)(dm->refresh_rate + 0.5f);
+        /* BISR: one DS frame is produced per shown frame. With VSync on a monitor slower
+         * than the DS (59.83 Hz, e.g. 50 Hz) the game and its sound would run too slowly and
+         * the sound card would run dry every frame (crackling). */
+        if (vsync_on && dm && dm->refresh_rate > 1.0f && dm->refresh_rate < 59.5f) {
+            fprintf(stderr, "VSync aus: Bildschirm %.2f Hz ist langsamer als der DS (59.83 Hz)\n", (double)dm->refresh_rate);
+            vsync_on = 0;
+        }
     }
     win = SDL_CreateWindow("Mario & Luigi: Bowser's Inside Story - PC (prototype)", win_w, win_h,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -422,8 +429,13 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
          * sound ran dry in this second, display = refresh rate of the monitor. */
         char hz[24] = "";
         if (display_hz) SDL_snprintf(hz, sizeof hz, "  display %d Hz", display_hz);
-        SDL_snprintf(stat_text, sizeof stat_text, "game %.1f Hz  draw %.1f fps  %.1f ms  underruns %u%s%s",
-                     game_hz, render_fps, ms, (unsigned)stat_underruns, hz, ff_active ? "  FF" : "");
+        unsigned clips = (unsigned)sound_take_clip_count();   /* BISR 0.2.5 */
+        SDL_snprintf(stat_text, sizeof stat_text, "game %.1f Hz  draw %.1f fps  %.1f ms  underruns %u  clip %u%s%s",
+                     game_hz, render_fps, ms, (unsigned)stat_underruns, clips, hz, ff_active ? "  FF" : "");
+        /* BISR: sound problems also go to game.log, so a play test report shows their cause */
+        if (stat_underruns || clips)
+            fprintf(stderr, "[audio] %u underrun(s), %u clipped sample(s) in the last second\n",
+                    (unsigned)stat_underruns, clips);
         if (show_fps) {
             char title[200];
             SDL_snprintf(title, sizeof title, "Mario & Luigi: Bowser's Inside Story - PC (prototype) - %.1f fps%s",

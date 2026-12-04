@@ -85,6 +85,11 @@ add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_h
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
 
+# ---- BISR: ARM7 sound driver with synthetic sequences (pitch, LFO, portamento, queue)
+add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c)
+bisr_port_c_options(bis_test_sound)
+add_test(NAME port_sound COMMAND bis_test_sound)
+
 # ---- BISR: text speed flag logic (clMesWin::advanceText hook)
 add_executable(bis_test_text_speed ${BISR_PORT_DIR}/test/test_text_speed.c ${BISR_RT}/text_speed.c)
 bisr_port_c_options(bis_test_text_speed)
