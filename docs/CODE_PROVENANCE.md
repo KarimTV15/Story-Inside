@@ -42,11 +42,24 @@ no game code. The runtime replaces DS hardware and the ARM7 side of the system s
 upstream and BISR. Notes:
 
 * Upstream's `sound.c` contains envelope tables commented "SDK-Tabellen" (attack table,
-  decay/release formula). Their exact source is not documented upstream. They are small
-  numeric tables of the kind also published in community format documentation, but their
-  provenance is **unresolved**.
-* BISR's 0.2.5 sound effects (LFO, portamento, sweep) were implemented from the public
-  meaning of the SSEQ commands, not from SDK source.
+  decay/release formula). Upstream does not say where they come from. 0.2.6 compared them
+  with the open-source **FeOS Sound System** (fincs, github.com/fincs/FSS), whose
+  `Cnv_Attack`/`Cnv_Fall` functions are carried on in SSEQPlayer (in_xsf,
+  `src/in_ncsf/SSEQPlayer/common.h`): the 19-entry attack table
+  (0, 1, 5, 14, 26, 38, 51, 63, 73, 84, 92, 100, 109, 116, 123, 127, 132, 137, 143), the
+  255−x rule below 109, and the fall formula (127 → 0xFFFF, 126 → 0x3C00, below 50 → 2x+1,
+  else 0x1E00/(126−x)) are **identical**. Verified: the same values have been published in
+  an independent open-source sound player for years. Not resolved: where FSS or upstream
+  originally took them from (most likely measured or derived from the sound driver's
+  behaviour; neither project says). They are a handful of numbers needed to reproduce the
+  hardware's behaviour; BISR keeps upstream's implementation unchanged.
+* BISR's sound effects (LFO, portamento, sweep; fixed in 0.2.6) were implemented from the
+  public meaning of the SSEQ commands and checked against SSEQPlayer's behaviour (BSD
+  licence; no code copied), not from SDK source.
+* `hle.txt` and the addresses in the runtime are facts about the game's code (function
+  addresses and which of them the runtime replaces); they contain no game code.
+* `port/docs/launcher.png` is upstream's screenshot of its own launcher; it shows only
+  the game's title as text, no artwork.
 
 ## Reference material consulted (not included)
 
@@ -57,6 +70,7 @@ See `references/REFERENCES.md`. The clones are git-ignored and never pushed.
 | mlbis-decomp | CC0-1.0 | symbol names, addresses and structure offsets (touch buffers, `clMesWin`) |
 | NitroSDK (submodule of mlbis-decomp) | proprietary/unclear | **read** to learn ARM7↔ARM9 message formats and the X/Y button word (`pad_xyButton.c`) needed for interoperability. No code copied. Because its status is unclear, it must never be incorporated |
 | GBATEK (Martin Korth) | documentation | hardware facts (header, firmware, touch) |
+| SSEQPlayer (in_xsf, Naram Qashat; partly from fincs' FeOS Sound System) | BSD-3-Clause (in_xsf); FSS without licence text in these files | 0.2.6: behaviour of SSEQ effects and envelope tables compared. No code copied |
 
 BISR cannot claim clean-room development: the people who wrote BISR's code also read
 the NitroSDK source mentioned above. What was taken from it is limited to interface facts
