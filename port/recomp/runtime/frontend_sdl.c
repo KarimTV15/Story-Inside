@@ -280,6 +280,33 @@ static void draw_text_box(float x, float y, const char *text) {
     SDL_RenderDebugText(ren, x, y, text);
 }
 
+/* BISR: hint text, wrapped at double spaces when the window is too narrow for one line */
+static void draw_hint(const char *text) {
+    int w = 0, h = 0;
+    SDL_GetRenderOutputSize(ren, &w, &h);
+    int max_chars = (w - 16) / 8;
+    if (max_chars < 8) max_chars = 8;
+    char line[160];
+    float y = 8;
+    const char *p = text;
+    while (*p) {
+        int n = (int)SDL_strlen(p);
+        if (n > max_chars) {
+            int cut = 0;
+            for (int i = 1; i + 1 < n && i <= max_chars; i++)
+                if (p[i] == ' ' && p[i + 1] == ' ') cut = i;
+            n = cut > 0 ? cut : max_chars;
+        }
+        if (n > (int)sizeof line - 1) n = (int)sizeof line - 1;
+        SDL_memcpy(line, p, (size_t)n);
+        line[n] = 0;
+        draw_text_box(8, y, line);
+        y += 16;
+        p += n;
+        while (*p == ' ') p++;
+    }
+}
+
 static void draw_screens(void) {
     apply_layout();
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -320,10 +347,10 @@ static void draw_screens(void) {
     }
     /* BISR: hints and statistics (SDL debug font, 8x8) */
     if (show_hints && stylus.mode)
-        draw_text_box(8, 8, stylus_opt.assists ? "STYLUS: L-stick move  A/LB/RT touch  X rapid tap  Y circle  R3 exit"
+        draw_hint(stylus_opt.assists ? "STYLUS: L-stick move  A/LB/RT touch  X rapid tap  Y circle  R3 exit"
                                                : "STYLUS: L-stick move  A/LB/RT touch  R3 exit");
     else if (show_hints && arm7_spi_mic_auto_active())
-        draw_text_box(8, 8, "MICROPHONE: hold M or press L3 to blow");
+        draw_hint("MICROPHONE: hold M or press L3 to blow");
     if (show_fps && stat_text[0]) {
         int w = 0, h = 0;
         SDL_GetRenderOutputSize(ren, &w, &h);
