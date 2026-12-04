@@ -12,7 +12,7 @@ body:
     attributes:
       label: BISR version
       description: Title bar of BISR.exe, or VERSION.txt in the zip (version and commit)
-      placeholder: 0.2.6-preview (commit ...)
+      placeholder: 0.2.7-preview (commit ...)
     validations:
       required: true
   - type: dropdown

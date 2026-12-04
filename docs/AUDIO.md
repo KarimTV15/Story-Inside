@@ -1,7 +1,7 @@
 # Audio in BISR
 
-Status: **0.2.6-preview**. Everything below was tested with synthetic data only
-(`port_sound`, `port_frontend_sdl`). **None of it has been heard with the game yet**: that
+Status: **0.2.7-preview**. Everything below was tested with synthetic data only
+(`port_sound`, `port_sound_fuzz`, `port_frontend_sdl`, `port_whole_app`). **None of it has been heard with the game yet**: that
 needs a play test with the ROM.
 
 ## Architecture

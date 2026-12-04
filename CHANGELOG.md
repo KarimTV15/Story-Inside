@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-### Added / fixed (develop) - 0.2.7-preview, in progress (untested in game)
+### Added / fixed (develop) - 0.2.7-preview "robustness and test harness" (untested in game)
 - **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
   test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:
   - sample data was read past the end of main memory when a wave's length reached beyond

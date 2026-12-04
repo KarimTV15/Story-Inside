@@ -14,12 +14,13 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.6-preview";
+inline constexpr std::string_view kVersion = "0.2.7-preview";
 // bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
 // 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4);
 // 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
-// 6 = --devkit (downloaded compiler), corrected sound effects, master volume, F8 sound line (0.2.6).
-inline constexpr int kBuildFormat = 6;
+// 6 = --devkit (downloaded compiler), corrected sound effects, master volume, F8 sound line (0.2.6);
+// 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7).
+inline constexpr int kBuildFormat = 7;
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).

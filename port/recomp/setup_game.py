@@ -106,10 +106,11 @@ def verify_modules(dsd, work, extract, rom_sha1, env):
     return "modules"
 
 
-BUILD_FORMAT = 6   # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
+BUILD_FORMAT = 7   # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
 #                   4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options;
 #                   5 = --audio-interp, sound effects, crash-safe saves, UTF-8 paths (0.2.5)
 #                   6 = --devkit, corrected sound effects, master volume, F8 sound line (0.2.6)
+#                   7 = sound driver fixes (memory safety, volume steps), sooner saves (0.2.7)
 
 
 def build_info(tag, rom_sha1, exe_sha256, verification, seconds):

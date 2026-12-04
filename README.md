@@ -3,7 +3,7 @@
 [![build](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
 [![license: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 ![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-informational)
-![status: preview](https://img.shields.io/badge/status-preview%200.2.6-orange)
+![status: preview](https://img.shields.io/badge/status-preview%200.2.7-orange)
 
 **BISR is an independent Windows-focused static recompilation project for the Nintendo DS
 game *Mario & Luigi: Bowser's Inside Story*.** It turns **your own** European copy of the
@@ -20,7 +20,7 @@ hardware. No ROMs or copyrighted game assets are included.
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Preview, 0.2.6.** Not playable from start to finish; no official release yet. Only the
+> **Preview, 0.2.7.** Not playable from start to finish; no official release yet. Only the
 > European revision 0 can be built. Features marked "untested in game" were checked with
 > synthetic tests only. Back up your save.
 >
@@ -46,7 +46,8 @@ small screen the bottom button row was hidden by the taskbar; fixed after this c
 | What | Verified how |
 |---|---|
 | Building the game from the supported ROM with BISR.exe, booting it, playing with sound and keyboard | Real ROM, by the project owner, with 0.2.2 (about 18,700 frames of play) |
-| Touch screen, microphone, controller, controller stylus, 16:9 layouts, F8 display, crash-safe saves, sound effects and their 0.2.6 corrections, master volume, sound fade-in after gaps, sound interpolation | Unit and integration tests with **synthetic** data only. **Untested in game.** |
+| Touch screen, microphone, controller, controller stylus, 16:9 layouts, F8 display, crash-safe saves, sound effects and their 0.2.6/0.2.7 corrections, master volume, sound fade-in after gaps, sound interpolation | Unit and integration tests with **synthetic** data only. **Untested in game.** |
+| The whole program without the game: start-up, sound reaching the audio device, controllers, function keys, window sizes, fullscreen, clean exit | ROM-free whole-application test with a synthetic stand-in for the game, on Windows, Linux and macOS in GitHub Actions ([docs/TESTING.md](docs/TESTING.md)) |
 | Compiler download (0.2.6), building in a folder with spaces | Windows package test on GitHub Actions (no ROM) |
 | Builds and tests on Windows (MinGW, MSVC), Linux, macOS; Windows package | GitHub Actions on every push (badge above) |
 
@@ -205,7 +206,8 @@ than 59.5 Hz, because the game runs at 59.83 Hz.
 
 BISR reimplements the DS sound driver; the game's own sound data is played from your ROM.
 0.2.6 compared every sound effect with an independent implementation and fixed five
-differences. The game does not use the DS echo/reverb hardware, so BISR adds no echo.
+differences; 0.2.7 fixed memory-safety problems found by random-input testing and aligned
+volume steps and pitch bend with the hardware. The game does not use the DS echo/reverb hardware, so BISR adds no echo.
 Details, evidence and what is still unverified: [docs/AUDIO.md](docs/AUDIO.md). Audio
 changes since 0.2.2 are **untested in game**.
 
