@@ -11,8 +11,10 @@ by, sponsored by or associated with Nintendo or AlphaDream. All third-party trad
 copyrighted works remain the property of their respective owners.
 
 "Nintendo DS", "Mario & Luigi" and "Bowser's Inside Story" are used only to say which game
-and system BISR works with. BISR uses no Nintendo logos or artwork; its icon is generated
-from abstract shapes (`scripts/make_icon.py`).
+and system BISR works with. BISR uses no Nintendo logos or artwork. Its logo, icon, avatar
+and banner (`assets/branding/`, 0.2.8) are original: a letter B drawn from BISR's own
+strokes, without any font, game graphic or imitation of the official game logo (see
+[`assets/branding/README-BRANDING.md`](../assets/branding/README-BRANDING.md)).
 
 ## What BISR contains
 
