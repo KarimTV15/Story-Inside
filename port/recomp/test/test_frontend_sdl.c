@@ -338,7 +338,15 @@ static void test_layouts(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1) outdir = argv[1];
-    setenv_both("SDL_VIDEO_DRIVER", "offscreen");
+    /* On macOS SDL 3 asks for OpenGL for every window except on the "dummy" driver, and the
+     * CI machines cannot provide it to the offscreen driver; dummy behaves the same here. */
+#ifdef __APPLE__
+    const char *video = "dummy";
+#else
+    const char *video = "offscreen";
+#endif
+    if (getenv("BISR_TEST_VIDEO")) video = getenv("BISR_TEST_VIDEO");
+    setenv_both("SDL_VIDEO_DRIVER", video);
     setenv_both("SDL_RENDER_DRIVER", "software");
     setenv_both("BIS_MUTE", "1");
     setenv_both("BIS_SCALE", "2");
