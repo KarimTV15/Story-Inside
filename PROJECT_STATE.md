@@ -22,8 +22,8 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | 0.2.5-preview: `e11e43c` (stability, sound, legal docs, README; includes all of 0.2.4): run 47245770738, all 6 jobs passed. `bd4b4d2` (reproducible package, PROJECT_STATE, no tracked bytecode; contains all of 0.2.5): run 47246209115, all 6 jobs passed; package `BISR-Windows-x64.zip` 5801 files, 100.0 MiB, SHA-256 `0beebddab813e8e11e683aae75b79764897e95095484f75f8cfa0d724216279f`, package smoke test passed (no ROM). Later commits: see the Actions tab. Earlier 0.2.4/0.2.5 commits failed: `84f71fe`, `d88c7ed` (headless build: implicit declarations; macOS frontend test), `f332d6e` (macOS frontend test only); fixed in `f332d6e` and `c0a348d`. `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
-| RELEASED | None. 0.2.5-preview is a release candidate only (CI artifact); a GitHub release is blocked, see Outstanding. |
+| CI VERIFIED | 0.2.6-preview: `8dd1d5a` (sound fixes, compiler download, legal docs, README; contains all of 0.2.6 except the commit that adds this line): run 47299428203, all 6 jobs passed; package `BISR-Windows-x64.zip` 1228 files, 18.8 MiB, SHA-256 `0c47e74f4ecb1b6c7b9fff1f916d4baf6dcdc90342024737cb98e456248d54c6`, package smoke test passed (no ROM; compiler downloaded, test unit built in a path with a space), launcher and settings screenshots captured. The next commit (BISR.exe built with the pinned w64devkit, window kept inside the work area): see the Actions tab, not claimed here. Earlier 0.2.6 commits: `978cde0` failed (MSVC C4457; package smoke test found the build failing in a path with a space), fixed in `4afa367`; `4afa367` failed on MSVC only (second C4457), fixed in `9195ed0`; its *Windows package* job passed (compiler download, build in a spaced path). 0.2.5-preview: `e11e43c` (stability, sound, legal docs, README; includes all of 0.2.4): run 47245770738, all 6 jobs passed. `bd4b4d2` (reproducible package, PROJECT_STATE, no tracked bytecode; contains all of 0.2.5): run 47246209115, all 6 jobs passed; package `BISR-Windows-x64.zip` 5801 files, 100.0 MiB, SHA-256 `0beebddab813e8e11e683aae75b79764897e95095484f75f8cfa0d724216279f`, package smoke test passed (no ROM). Later commits: see the Actions tab. Earlier 0.2.4/0.2.5 commits failed: `84f71fe`, `d88c7ed` (headless build: implicit declarations; macOS frontend test), `f332d6e` (macOS frontend test only); fixed in `f332d6e` and `c0a348d`. `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| RELEASED | None. 0.2.6-preview exists only as a CI artifact. No GitHub release: the distribution status of `port/config/eur` has had no legal review (see Outstanding). |
 
 ## Windows app status (BISR.exe)
 
@@ -34,7 +34,8 @@ commit as the work it describes, so it cannot name its own hash.
 | Launcher window seen | Yes, on the CI Windows runner (run 47190295916): window, ROM panel (synthetic non-game file shown as UNKNOWN ROM with SHA-1/SHA-256), build stages, Build/Play disabled for an unsupported file |
 | ROM detection tested | Unit tests with synthetic ROM files (supported / identified-unsupported / invalid / unknown, SHA-1, SHA-256). **Not with a real ROM** |
 | Toolchain download | Pinned URLs + SHA-256 verified by downloading in the dev container; CI downloads and verifies again |
-| Bundled toolchain works | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
+| Compiler download (0.2.6) | CI *Windows package* (run 47298977795 and later): `BISR.exe --fetch-toolchain` downloads w64devkit 2.11.0 from its GitHub release, checks SHA-256, unpacks it; the downloaded GCC compiles a test unit through `gen_ninja.py` + Ninja in a folder with a space. The interactive dialog (Yes/No, progress) is **not** exercised in CI |
+| Bundled toolchain works (≤ 0.2.5) | CI run 47189483398 (`620febc`), job *Windows package*: all 5314 bundled files hash-checked by `BISR.exe --selftest-full`; dsd 0.12.1, Ninja 1.13.2, GCC 16.2.0, Python 3.12.10 start; bundled GCC + SDL3 compile, link and start the full runtime against ROM-free stubs; `setup_game.py` rejects a non-game ROM (exit 3) |
 | ROM extraction tested | Yes, by the owner on Windows (alternate EU dump, see below) |
 | Native code generation tested | Yes, by the owner on Windows: recomp + 135 compile units, no errors |
 | Native compilation tested | Yes, by the owner on Windows (bundled GCC); ROM-free part also in CI |
@@ -70,14 +71,18 @@ commit as the work it describes, so it cannot name its own hash.
 | 0.2.5: input released on focus loss and controller unplug | `port_frontend_sdl`; **untested in game** |
 | 0.2.5: sound modulation (vibrato/tremolo), portamento, pitch sweep, interpolation option, clip counter, VSync off below 59.5 Hz | Unit test `port_sound` with a synthetic sound bank (the effect checks fail on the 0.2.4 code); effect scaling from community format docs, **not compared with hardware; untested in game** |
 | 0.2.5: all tests under AddressSanitizer + UndefinedBehaviorSanitizer | Linux, locally (dev container), 10/10 |
-| 0.2.5: reproducible package | Two local packagings and two clean MinGW builds of BISR.exe byte-identical; CI's compiler is not pinned |
+| 0.2.5: reproducible package | Two local packagings and two clean MinGW builds of BISR.exe byte-identical. 0.2.6: CI builds BISR.exe with the pinned w64devkit 2.11.0 |
+| 0.2.6: sound effect corrections (pan LFO scale, sweep sets portamento, time-0 portamento in ticks, LFO/sweep restart on ties, volume clamp), master volume (command 23) | `port_sound`, 6 new checks that fail on the 0.2.5 code, ASan/UBSan locally; compared with SSEQPlayer's behaviour; **untested in game** |
+| 0.2.6: echo | Not implemented: the game never starts the capture units (evidence in `docs/AUDIO.md`) |
+| 0.2.6: fade-in after sound gaps, F8 sound line, audio error display | Built and linked in CI; `port_frontend_sdl` runs with the dummy audio driver; **untested in game and with a real sound device** |
+| 0.2.6: settings page *Sound* | Settings schema unit-tested; window captured on CI (screenshots) |
 | 0.2.4: mini-game auto-complete/skip, true widescreen 3D, simulation above 59.83 Hz | **Not implemented**, reasons in `docs/PC_EXPERIENCE.md` |
 
 ## Gameplay milestone
 
 The owner built and ran the game with 0.2.2 (about 18,700 frames: boot, field,
-3D, save loaded). Nothing from 0.2.3, 0.2.4 or 0.2.5 has been run with the game yet.
-The next step needs the ROM owner: build 0.2.5, play, and report how far it gets
+3D, save loaded). Nothing from 0.2.3 to 0.2.6 has been run with the game yet.
+The next step needs the ROM owner: build 0.2.6 (the first build downloads the compiler), play, and report how far it gets
 (`logs\game.log`, F8 display for sound underruns and clipping).
 
 ## Supported ROM
@@ -106,15 +111,19 @@ accepted only after every code module matched during the build; see
 - In-game save/load: the 8 KiB backup model is unit-tested and the windowed
   build now always keeps a save file; saving from the game menu is not yet
   verified with the ROM.
-- Sound: vibrato/portamento/sweep implemented in 0.2.5 (synthetic tests only);
-  sound capture (echo) missing; whether crackling remains needs a play test.
-- **GitHub release blocked** (not published): the zip bundles GCC/binutils
-  (GPL-3.0) without BISR hosting their corresponding source (GPLv3 §6), and the
-  distribution status of `port/config/eur` metadata has had no legal review. See
-  `docs/LEGAL.md`. Options: mirror the exact w64devkit 2.11.0 source next to the
-  release, or have BISR.exe download the toolchain instead of bundling it.
+- Sound: effects implemented in 0.2.5 and corrected in 0.2.6 (synthetic tests only);
+  echo is not used by the game; mixer headroom vs. the DS not verified; whether
+  crackling remains needs a play test.
+- **GitHub release not published**: the GPL-3.0 compiler is no longer in the zip
+  (0.2.6: BISR.exe downloads it), which removes the GPLv3 §6 source-hosting
+  blocker. Still open: the distribution status of the `port/config/eur` metadata
+  has had no legal review. See `docs/LEGAL.md`.
 - Repository settings (description, topics, private vulnerability reporting)
-  could not be changed from the dev container; owner to set them.
+  could not be changed from the dev container (proxy: HTTP 403, tried again for
+  0.2.6); owner to set them. Suggested description: "Independent Windows-focused
+  static recompilation project for Mario & Luigi: Bowser's Inside Story. No game
+  ROMs or copyrighted game assets included." Topics: static-recompilation,
+  nintendo-ds, recompilation, pc-port, sdl3, windows, open-source.
 - Issue/PR templates take effect on GitHub once they reach the default branch (`main`).
 - Linux/macOS game build: the runtime builds there, but `setup_game.py` and
   the `.bat` scripts are Windows-only.

@@ -30,7 +30,9 @@ hardware. No ROMs or copyrighted game assets are included.
 
 ![BISR.exe, the launcher](docs/screenshots/launcher-0.2.6.png)
 
-*BISR.exe 0.2.6-preview, captured on a GitHub Actions Windows machine with no ROM selected.*
+*BISR.exe 0.2.6-preview on a GitHub Actions Windows machine, with a synthetic test file
+selected (no game data, therefore "UNKNOWN ROM" and BUILD GAME disabled). On the runner's
+small screen the bottom button row was hidden by the taskbar; fixed after this capture.*
 
 **Contents:** [Status](#1-status) · [Features](#2-features) · [Installation](#3-installation) ·
 [ROM selection](#4-rom-selection) · [Building the game](#5-building-the-game) ·

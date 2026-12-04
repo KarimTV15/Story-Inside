@@ -33,6 +33,9 @@
   bundled Python); package contents table in `THIRD_PARTY_NOTICES.md`; envelope
   table provenance documented in `docs/CODE_PROVENANCE.md`.
 - **CI**: screenshots of the launcher and three settings pages.
+- **CI**: the packaged BISR.exe is built with the pinned, hash-checked w64devkit
+  2.11.0 (GCC 16.2.0) and Ninja 1.13.2 instead of MSYS2's current GCC, so the
+  package can be rebuilt with the same compiler.
 - Build format 6: builds from 0.2.5 must be rebuilt (corrected sound).
 
 ### Added / fixed (develop) - 0.2.5-preview "stability and release preparation" (untested in game)

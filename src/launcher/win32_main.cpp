@@ -1247,6 +1247,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     } else {
         set_status("Select your ROM to begin.");
     }
+    {   // BISR 0.2.6: keep the window inside the work area (the default position could put
+        // the bottom button row behind the taskbar on 768-pixel-high screens)
+        RECT wa{}, wr{};
+        MONITORINFO mi{};
+        mi.cbSize = sizeof mi;
+        if (GetMonitorInfoW(MonitorFromWindow(g.wnd, MONITOR_DEFAULTTOPRIMARY), &mi) && GetWindowRect(g.wnd, &wr)) {
+            wa = mi.rcWork;
+            const int w = std::min<int>(wr.right - wr.left, wa.right - wa.left);
+            const int h = std::min<int>(wr.bottom - wr.top, wa.bottom - wa.top);
+            const int x = std::clamp<int>(wr.left, wa.left, wa.right - w);
+            const int y = std::clamp<int>(wr.top, wa.top, wa.bottom - h);
+            if (x != wr.left || y != wr.top || w != wr.right - wr.left || h != wr.bottom - wr.top)
+                SetWindowPos(g.wnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     ShowWindow(g.wnd, show);
     UpdateWindow(g.wnd);
 

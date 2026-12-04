@@ -131,21 +131,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: false
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-      - name: Build BISR.exe (static, no DLLs needed)
-        shell: msys2 {0}
-        run: |
-          cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DBISR_BUILD_PORT=OFF
-          cmake --build build-pkg --parallel 2 --target BISR bisr_tests
-          ./build-pkg/tests/bisr_tests.exe
-          objdump -p build-pkg/BISR.exe | grep "DLL Name" | tee build-pkg/BISR-dlls.txt
       - name: Cache downloaded tools
         uses: actions/cache@v4
         with:
@@ -154,6 +139,32 @@ jobs:
       - name: Fetch pinned build tools (SHA-256 verified)
         shell: pwsh
         run: python scripts/fetch_windows_tools.py --dest pkgtools --cache tool-cache
+      - name: Fetch the pinned compiler for BISR.exe (w64devkit, SHA-256 verified)
+        shell: pwsh
+        run: |
+          # BISR 0.2.6: BISR.exe is built with the same pinned compiler that players download,
+          # not with MSYS2's current GCC, so the package can be rebuilt bit-for-bit.
+          $t = (Get-Content scripts/windows_tools.json | ConvertFrom-Json).tools | Where-Object { $_.name -like 'w64devkit*' }
+          $file = "tool-cache/" + ($t.url -split '/')[-1]
+          New-Item -ItemType Directory -Force tool-cache | Out-Null
+          if (!(Test-Path $file)) { Invoke-WebRequest -Uri $t.url -OutFile $file }
+          $h = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+          if ($h -ne $t.sha256) { throw "w64devkit SHA-256 mismatch: $h" }
+          & $file -y "-o$env:RUNNER_TEMP" | Out-Null
+          & "$env:RUNNER_TEMP/w64devkit/bin/gcc.exe" --version
+      - name: Build BISR.exe (static, no DLLs needed)
+        shell: pwsh
+        run: |
+          $dk = "$env:RUNNER_TEMP/w64devkit/bin"
+          $env:PATH = "$dk;$env:PATH"
+          cmake -S . -B build-pkg -G Ninja "-DCMAKE_MAKE_PROGRAM=$PWD/pkgtools/tools/ninja.exe" "-DCMAKE_C_COMPILER=$dk/gcc.exe" "-DCMAKE_CXX_COMPILER=$dk/g++.exe" -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DBISR_BUILD_PORT=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-pkg --parallel 2 --target BISR bisr_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build-pkg/tests/bisr_tests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$dk/objdump.exe" -p build-pkg/BISR.exe | Select-String "DLL Name" | Tee-Object build-pkg/BISR-dlls.txt
+          (Get-FileHash -Algorithm SHA256 build-pkg/BISR.exe).Hash
       - name: Assemble BISR-Windows-x64.zip
         shell: pwsh
         run: python scripts/package_windows.py --launcher build-pkg/BISR.exe --tools pkgtools --out dist
