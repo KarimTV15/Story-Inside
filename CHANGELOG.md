@@ -48,6 +48,15 @@ renderer, none of the changes has been checked in the game yet):
   OAM order/priority, affine identity/scale/rotation/double size, bitmap sprites, windows,
   mosaic, affine/extended BGs).
 
+Sound (owner's report with the real ROM: "audio not completely accurate"; synthetic tests
+only, not compared with a DS):
+- `port/recomp/runtime/sound.c` (BISR): mixer level as on the DS (channels added, master
+  volume n/128, clipped at 16 bits). BISR halved the mix before, 6 dB quieter than the DS;
+  `BIS_AUDIO_HEADROOM=1` restores that. Pan and stream volume use /128 like the hardware
+  (the centre was 0.07 dB to the right). See `docs/AUDIO.md`.
+- Tests: hardware level, pan 0/64/127, clipping of three loud channels, the old level, slow
+  attack curve.
+
 ### Added / fixed (develop) - 0.2.7-preview "robustness and test harness" (untested in game)
 - **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
   test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:

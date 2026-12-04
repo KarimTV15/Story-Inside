@@ -17,3 +17,7 @@ void sound_set_interpolation(int on);
 
 /* BISR: number of output samples clipped (too loud) since the last call (FPS display) */
 uint32_t sound_take_clip_count(void);
+
+/* BISR 0.2.9: 1 = halve the mix (level before 0.2.9), 0 = DS level (default;
+ * BIS_AUDIO_HEADROOM=1 sets 1) */
+void sound_set_headroom(int on);

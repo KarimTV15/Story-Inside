@@ -413,8 +413,8 @@ static void chan_update(Chan *c) {
         int db = c->last_db + (c->env >> 7);
         if (db > 0) db = 0;
         double g = gain_of_db(db < DB_MIN ? DB_MIN : db);
-        c->gain_l = g * (127 - c->last_pan) / 127.0;
-        c->gain_r = g * c->last_pan / 127.0;
+        c->gain_l = g * (128 - c->last_pan) / 128.0;   /* BISR 0.2.9: see chan_params */
+        c->gain_r = g * c->last_pan / 128.0;
         return;
     }
     switch (c->env_phase) {
@@ -457,8 +457,10 @@ static void chan_params(Chan *c, int lfo, int sweep) {
     if (pan < 0) pan = 0;
     if (pan > 127) pan = 127;
     c->last_pan = pan;   /* BISR 0.2.7 */
-    c->gain_l = g * (127 - pan) / 127.0;
-    c->gain_r = g * pan / 127.0;
+    /* BISR 0.2.9: the hardware pans (128-p)/128 left, p/128 right: 64 is exactly half on
+     * both sides (GBATEK). Was /127, which put the centre 0.07 dB to the right. */
+    c->gain_l = g * (128 - pan) / 128.0;
+    c->gain_r = g * pan / 128.0;
     /* BISR 0.2.7: pitch bend rounds down like the driver's arithmetic shift (bend*range >> 1),
      * so a negative bend with an odd product is half a step lower than C's truncation gave */
     int bend_prod = t->bend * t->bend_range;
@@ -713,9 +715,10 @@ static void update_shared(void) {
 
 static void direct_gain(Chan *c) {
     static const int div[4] = { 1, 2, 4, 16 };
-    double g = c->volume / 127.0 / div[c->shift];
-    c->gain_l = g * (127 - c->pan) / 127.0;
-    c->gain_r = g * c->pan / 127.0;
+    /* BISR 0.2.9: volume n/128 and pan (128-p)/128 : p/128 as on the hardware (was /127) */
+    double g = c->volume / 128.0 / div[c->shift];
+    c->gain_l = g * (128 - c->pan) / 128.0;
+    c->gain_r = g * c->pan / 128.0;
 }
 
 static void chan_start(int i) {
@@ -869,6 +872,8 @@ static uint32_t ring_w, ring_r;
  * off by default. Implemented one sample late (between s-1 and s), which needs no look-ahead
  * into the ADPCM stream and delays the sound by ~30 us. */
 static int interp_on = -1;
+static double mix_level = -1;   /* BISR 0.2.9: 1.0 = DS level, 0.5 = halved (before 0.2.9) */
+void sound_set_headroom(int on) { mix_level = on ? 0.5 : 1.0; }
 void sound_set_interpolation(int on) { interp_on = on != 0; }
 
 static int chan_sample_raw(Chan *c, int *alive, int *prev);
@@ -947,7 +952,12 @@ static void mix(uint32_t n) {
                 for (uint32_t s = before; s < (uint32_t)(c->pos >> 32); s++)
                     c->lfsr = (uint16_t)((c->lfsr & 1) ? (c->lfsr >> 1) ^ 0x6000 : c->lfsr >> 1);
         }
-        double mv = 0.5 * master_volume / 127.0;   /* 0.5: Spielraum für mehrere Kanäle */
+        /* BISR 0.2.9: DS level. The hardware adds the 16 channels, applies the master volume
+         * (n/128) and clips at the 16-bit range (GBATEK sound block diagram: sum / 64 into a
+         * 10-bit DAC; DeSmuME's SPU agrees). Up to 0.2.8 BISR halved the sum, 6 dB quieter
+         * than the DS and clipping later than it; BIS_AUDIO_HEADROOM=1 restores that. */
+        if (mix_level < 0) { const char *e = getenv("BIS_AUDIO_HEADROOM"); mix_level = e && atoi(e) ? 0.5 : 1.0; }
+        double mv = mix_level * master_volume / 128.0;
         l *= mv; r *= mv;
         if (l < -32768 || l > 32767 || r < -32768 || r > 32767) clipped++;   /* BISR: diagnosis */
         if (ring_w - ring_r < RING) {

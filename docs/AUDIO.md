@@ -97,12 +97,24 @@ DeSmuME's `SPU.cpp` (GPL, read only; nothing copied). Results:
 | Envelope attack | SSEQPlayer repeats the multiply in one update until the 7-bit level changes | one multiply per update | **not changed, not verified**: only matters for very slow attacks near silence |
 | Random (0xA0/0xB6) | value % range | multiply-shift | not changed: same range, different sequence; the DS generator is not documented |
 
-Still **not verified** (sources could not be read from this environment, or behaviour is
-not documented): how loud the DS mixer is relative to one channel. BISR halves the sum of
-16 channels before clipping, as upstream did; DeSmuME sums them without halving and clips
-at 16 bits, which is 6 dB louder and clips sooner. BISR keeps the halved level until it
-can be compared in game (the volume setting covers the difference). Also the attack curve
-detail above. None of this was compared with a real DS.
+### 0.2.9: mixer level and pan
+
+After the owner's real-ROM report ("audio not completely accurate"), the remaining mixer
+difference was changed to the hardware behaviour:
+
+| Item | Hardware (GBATEK sound block diagram; DeSmuME SPU agrees) | BISR up to 0.2.8 | BISR 0.2.9 |
+|---|---|---|---|
+| Mixer level | 16 channels added, master volume n/128, clipped at the 16-bit range (sum/64 into the 10-bit DAC) | sum **halved** (6 dB quieter, clipped later than the DS), master n/127 | DS level, master n/128; `BIS_AUDIO_HEADROOM=1` restores the halved level |
+| Pan | left (128−p)/128, right p/128; 64 = exactly half on both sides | /127 (centre 0.07 dB to the right) | /128 |
+| Direct channels (streams) | volume n/128 | n/127 | n/128 |
+
+One full-volume channel in the centre now peaks at 16128 per side (0x7FFF·127/128·64/128·
+127/128); three of them in phase clip, as they would on the DS (counted by `clip` on F8).
+Clipping is part of the DS sound; if a scene clips audibly more than on a DS, the old level
+can be compared with `BIS_AUDIO_HEADROOM=1`.
+
+Still **not verified**: the attack-curve detail and the random generator (table above), and
+the whole mixer against a real DS recording. Synthetic tests only.
 
 ## Crackling and clicks
 
@@ -112,7 +124,7 @@ detail above. None of this was compared with a real DS.
 | Sound dropped (fast forward, queue far over target) | 0.2.6: counted (`dropped` on F8) and faded in afterwards |
 | Queue too short for the PC | *Sound buffer* setting |
 | VSync on a monitor slower than 59.83 Hz | 0.2.5: VSync switched off on such monitors |
-| Mixer clipping | counted (`clip` on F8, game.log); level unchanged (see "not verified") |
+| Mixer clipping | counted (`clip` on F8, game.log); 0.2.9: clips where the DS clips (see above) |
 
 ## Diagnostics (F8)
 

@@ -442,6 +442,102 @@ static void wait_for_silence(void) {   /* earlier tests can leave notes in a slo
     }
 }
 
+
+/* BISR 0.2.9: mixer level and pan as on the hardware */
+static void psg_direct(int chn, int vol, int pan, int start) {
+    uint32_t timer = 0x10000u - 2048u;
+    if (start) {
+        w32(CMDL + 0, CMDL + 0x20); w32(CMDL + 4, 15);   /* SETUP_CHANNEL_PSG, then START_TIMER */
+        w32(CMDL + 8, (uint32_t)chn | 3u << 8 | timer << 16);
+        w32(CMDL + 12, (uint32_t)vol | (uint32_t)pan << 16); w32(CMDL + 16, 0); w32(CMDL + 20, 0);
+        w32(CMDL + 0x20, 0); w32(CMDL + 0x24, 12); w32(CMDL + 0x28, 1u << chn);
+        w32(CMDL + 0x2c, 0); w32(CMDL + 0x30, 0); w32(CMDL + 0x34, 0);
+    } else {
+        w32(CMDL + 0, 0); w32(CMDL + 4, 13); w32(CMDL + 8, 1u << chn);   /* STOP_TIMER */
+        w32(CMDL + 12, 0); w32(CMDL + 16, 0); w32(CMDL + 20, 0);
+    }
+    sound_command_list(CMDL);
+}
+static void peaks_lr(int frames, int *pl_, int *pr_) {
+    int16_t tmp[4096 * 2];
+    int k, l = 0, r = 0;
+    for (int f = 0; f < frames; f++) {
+        sound_vblank();
+        while ((k = sound_take_samples(tmp, 4096)) > 0)
+            for (int i = 0; i < k; i++) {
+                if (abs(tmp[i * 2]) > l) l = abs(tmp[i * 2]);
+                if (abs(tmp[i * 2 + 1]) > r) r = abs(tmp[i * 2 + 1]);
+            }
+    }
+    *pl_ = l; *pr_ = r;
+}
+static void test_ds_level_and_pan(void) {
+    int l, r;
+    wait_for_silence();
+    sound_take_clip_count();
+    /* one channel, volume 127, pan 64, master volume 127:
+     * 0x7fff * 127/128 * 64/128 * 127/128 = 16128 on both sides */
+    psg_direct(8, 127, 64, 1);
+    peaks_lr(10, &l, &r);
+    printf("  one PSG channel, volume 127, centre: L %d R %d (DS: 16128)\n", l, r);
+    CHECK(l == r);
+    CHECK(abs(l - 16128) <= 2);
+    psg_direct(8, 0, 0, 0);
+    /* pan 0 and 127: (128-p)/128 and p/128 */
+    psg_direct(8, 127, 0, 1);
+    peaks_lr(10, &l, &r);
+    CHECK(abs(l - 32257) <= 2 && r == 0);
+    psg_direct(8, 0, 0, 0);
+    psg_direct(8, 127, 127, 1);
+    peaks_lr(10, &l, &r);
+    CHECK(abs(l - 252) <= 2 && abs(r - 32005) <= 2);
+    psg_direct(8, 0, 0, 0);
+    CHECK(sound_take_clip_count() == 0);
+    /* three loud channels in phase: 48384 does not fit, the DS clips (counted) */
+    for (int c = 8; c <= 10; c++) psg_direct(c, 127, 64, 1);
+    peaks_lr(10, &l, &r);
+    uint32_t clips = sound_take_clip_count();
+    printf("  three PSG channels: L %d R %d, %u samples clipped\n", l, r, (unsigned)clips);
+    CHECK(l >= 32767 && clips > 0);
+    /* BIS_AUDIO_HEADROOM: the old halved level, no clipping */
+    sound_set_headroom(1);
+    peaks_lr(10, &l, &r);
+    sound_take_clip_count();
+    peaks_lr(10, &l, &r);
+    CHECK(abs(l - 24192) <= 3 && sound_take_clip_count() == 0);
+    sound_set_headroom(0);
+    for (int c = 8; c <= 10; c++) psg_direct(c, 0, 0, 0);
+    peaks_lr(4, &l, &r);
+}
+
+
+/* BISR 0.2.9: slow attack (0xD0 10 = rate 245/256 per 5.2 ms driver frame): the level rises
+ * without steps backwards, is still below -12 dB after 25 frames (~4270 samples) and within
+ * 2 dB of full after 100 frames (~17000 samples) */
+static void test_slow_attack(void) {
+    const uint8_t plain[] = { 60, 127, 0x81, 0x40, 0xff };
+    const uint8_t slow[] = { 0xd0, 10, 60, 127, 0x81, 0x40, 0xff };
+    int n;
+    wait_for_silence();
+    int16_t *s = play(plain, sizeof plain, 60, &n);
+    double full = peak(s, 20000, 30000);
+    free(s); stop_player0();
+    s = play(slow, sizeof slow, 60, &n);
+    double prev = 0;
+    int backwards = 0;
+    for (int w = 0; w + 1024 <= 30000; w += 1024) {
+        double p = peak(s, w, w + 1024);
+        if (p + 2 < prev) backwards++;
+        prev = p;
+    }
+    double early = peak(s, 3800, 4800), later = peak(s, 17000, 18000);
+    printf("  slow attack: %.0f%% of full after ~25 frames, %.0f%% after ~100\n", 100 * early / full, 100 * later / full);
+    CHECK(backwards == 0);
+    CHECK(early < full / 4 && early > 0);
+    CHECK(later > full * 0.79);
+    free(s); stop_player0();
+}
+
 static void test_lowest_velocity(void) {
     wait_for_silence();
     const uint8_t quiet[] = { 60, 1, 0x81, 0x40, 0xff }, mute[] = { 60, 0, 0x81, 0x40, 0xff };
@@ -514,6 +610,8 @@ int main(void) {
     test_sweep();
     test_interpolation();
     test_clip_counter();
+    test_ds_level_and_pan();
+    test_slow_attack();
     test_pan_lfo();
     test_sweep_sets_portamento();
     test_tremolo_never_louder();
@@ -525,6 +623,6 @@ int main(void) {
     test_pitch_bend_rounding();
     test_queue();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, lowest velocity, pitch bend rounding, queue");
+    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, lowest velocity, pitch bend rounding, queue, DS level/pan/clipping, slow attack");
     return 0;
 }
