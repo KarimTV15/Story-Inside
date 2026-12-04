@@ -26,6 +26,10 @@ typedef struct FrontendStats {
     int window_w, window_h, output_w, output_h;
 } FrontendStats;
 void frontend_get_stats(FrontendStats *out);
+/* BISR 0.2.9: one-line message at the bottom of the window (save file written / save error).
+ * Errors stay until the next message, other messages for 3 seconds. */
+void frontend_notice(const char *text, int is_error);
+const char *frontend_notice_text(int *is_error);   /* for tests */
 /* BISR: Fenster, Ton und Controller schliessen (vor einem Neustart) */
 void frontend_shutdown(void);                                        /* auf 60 Bilder/s bremsen */
 /* Lauf beendet (z. B. Absturz): letztes Bild stehen lassen, Grund im Titel, bis das Fenster zu ist */

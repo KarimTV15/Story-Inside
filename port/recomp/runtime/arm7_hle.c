@@ -46,28 +46,49 @@ uint32_t arm7_recv_pop(void) {
 
 /* ---------------------------------------------------------------- Kanal 11: Karte */
 
-/* Befehlsnummern von CARDi_Request (NitroSDK). Nur INIT ist bisher bestätigt
- * (erste Nachricht beim Start); die übrigen Nummern folgen der SDK-Reihenfolge
- * und werden beim ersten Auftreten geprüft. */
+/* Befehlsnummern von CARDi_Request (NitroSDK, CARDRequest). BISR 0.2.9: Reihenfolge mit der
+ * CC0-Dekompilierung von Bowser's Inside Story (mlbis-decomp, deren NitroSDK-Header) und dem
+ * Spielcode abgeglichen: das Spiel (backup.c, backupInit(1)) meldet einen 64-kbit-EEPROM an
+ * und nutzt nur IDENTIFY, READ_BACKUP, PROGRAM_BACKUP + VERIFY_BACKUP. */
 enum {
     CARD_REQ_INIT = 0, CARD_REQ_ACK, CARD_REQ_IDENTIFY, CARD_REQ_READ_ID, CARD_REQ_READ_ROM,
     CARD_REQ_WRITE_ROM, CARD_REQ_READ_BACKUP, CARD_REQ_WRITE_BACKUP,
     CARD_REQ_PROGRAM_BACKUP, CARD_REQ_VERIFY_BACKUP,
+    CARD_REQ_ERASE_PAGE_BACKUP, CARD_REQ_ERASE_SECTOR_BACKUP, CARD_REQ_ERASE_CHIP_BACKUP,
+    CARD_REQ_READ_STATUS, CARD_REQ_WRITE_STATUS, CARD_REQ_ERASE_SUBSECTOR_BACKUP,
 };
+/* CARDResult */
+enum { CARD_OK = 0, CARD_FAILURE = 1, CARD_UNSUPPORTED = 3 };
+
+static const char *card_req_name(uint32_t r) {
+    static const char *const n[] = {
+        "INIT", "ACK", "IDENTIFY", "READ_ID", "READ_ROM", "WRITE_ROM", "READ_BACKUP", "WRITE_BACKUP",
+        "PROGRAM_BACKUP", "VERIFY_BACKUP", "ERASE_PAGE", "ERASE_SECTOR", "ERASE_CHIP", "READ_STATUS",
+        "WRITE_STATUS", "ERASE_SUBSECTOR",
+    };
+    return r < sizeof n / sizeof n[0] ? n[r] : "?";
+}
 
 static uint32_t card_cmd_buf;     /* Adresse des gemeinsamen Befehlspuffers */
 static int card_expect_ptr;       /* nach INIT kommt als nächstes die Pufferadresse */
 
-/* Befehlspuffer (CARDiCommandArg), Layout aus den beobachteten Zugriffen:
- *   +0x00 result   +0x04 type (0x0d01)   +0x08 id
- *   +0x0c src      +0x10 dest            +0x14 len
- *   +0x18 Gesamtgröße (0x2000)  +0x1c Seitengröße (0x20) ...
+/* Befehlspuffer CARDiCommandArg (Layout aus dem NitroSDK des Spiels, mit den beobachteten
+ * Zugriffen übereinstimmend):
+ *   +0x00 result   +0x04 type (0x0d01 = EEPROM, 2^13 Bytes)   +0x08 id
+ *   +0x0c src      +0x10 dest      +0x14 len
+ *   +0x18 spec.total_size (0x2000)  +0x1c sect_size  +0x24 page_size (0x20)
+ *   +0x54 spec.initial_status (u8)  +0x58 spec.caps (Bit n = Befehl n erlaubt)
+ * Die spec-Felder füllt der ARM9 (CARDi_IdentifyBackupCore) vor IDENTIFY.
  * Beim Lesen ist src eine Spielstand-Adresse und dest eine RAM-Adresse,
  * beim Schreiben umgekehrt. */
+#define CMD_TYPE 0x04
 #define CMD_SRC  0x0c
 #define CMD_DEST 0x10
 #define CMD_LEN  0x14
 #define CMD_SIZE 0x18
+#define CMD_PAGE 0x24
+#define CMD_INITIAL_STATUS 0x54
+#define CMD_CAPS 0x58
 
 /* Spielstandspeicher: leerer EEPROM-Baustein liefert 0xFF */
 #define BACKUP_MAX 0x80000
@@ -77,6 +98,31 @@ static int backup_ready;
 static const char *backup_path;
 static int backup_dirty;
 static uint32_t backup_quiet_frames, backup_dirty_frames;   /* BISR 0.2.7: see arm7_save_vblank */
+static uint8_t backup_status_reg;                          /* BISR 0.2.9: READ/WRITE_STATUS */
+
+/* BISR 0.2.9: save diagnostics. Everything the game does with its save memory and everything
+ * BISR does with the save file is counted and logged with the prefix "[save]" (stderr, which
+ * the launcher writes to logs/game.log). BIS_SAVELOG=1 also logs every single card command. */
+static struct {
+    unsigned reads, writes, verifies, verify_failed, unsupported, wrapped;
+    uint32_t lo, hi;              /* bytes the game changed since the last file write */
+    unsigned file_writes, file_errors;
+    int error;                    /* 1 = the newest game data is NOT in the file */
+    char message[384];            /* last status for the window and the launcher */
+    unsigned serial;              /* changes whenever message changes */
+} sv = { .lo = UINT32_MAX };
+static int save_log_verbose = -1;
+
+static int save_verbose(void) {
+    if (save_log_verbose < 0) save_log_verbose = getenv("BIS_SAVELOG") && strcmp(getenv("BIS_SAVELOG"), "0") != 0;
+    return save_log_verbose;
+}
+
+static void save_message(int error, const char *text) {
+    sv.error = error;
+    snprintf(sv.message, sizeof sv.message, "%s", text);
+    sv.serial++;
+}
 
 void arm7_set_save_path(const char *path) { backup_path = path; }
 const char *arm7_get_save_path(void) { return backup_path; }
@@ -85,46 +131,132 @@ static void backup_init(void) {
     if (backup_ready) return;
     backup_ready = 1;
     memset(backup, 0xff, sizeof backup);
-    if (backup_path) {
-        /* BISR: UTF-8 path (Windows), and a crash during the very first save is recovered */
-        long n = bisr_read_file(backup_path, backup, sizeof backup, backup_size);
-        if (n >= 0) fprintf(stderr, "  [arm7] Spielstand geladen: %s (%ld Bytes)\n", backup_path, n);
+    if (!backup_path) {
+        fprintf(stderr, "  [save] no save file (--no-save): progress is not kept\n");
+        return;
     }
+    fprintf(stderr, "  [save] save file: %s\n", backup_path);
+    /* BISR: UTF-8 path (Windows), and a crash during the very first save is recovered */
+    long n = bisr_read_file(backup_path, backup, sizeof backup, backup_size);
+    if (n >= 0) {
+        fprintf(stderr, "  [arm7] Spielstand geladen: %s (%ld Bytes)\n", backup_path, n);
+        if (n != (long)backup_size)
+            fprintf(stderr, "  [save] WARNING: the save file has %ld bytes, the game's save memory has %lu; "
+                            "missing bytes read as empty (0xFF)\n", n, (unsigned long)backup_size);
+    } else {
+        fprintf(stderr, "  [save] no save file yet (%s): the game starts with empty save memory\n",
+                bisr_last_error());
+    }
+}
+
+/* Writes the save memory to the file and reads it back. 1 = the file now holds exactly the
+ * game's save memory. */
+static int save_write_file(void) {
+    static uint8_t check[BACKUP_MAX];
+    if (!bisr_write_file_atomic(backup_path, backup, backup_size)) return 0;
+    long n = bisr_read_file(backup_path, check, backup_size, backup_size);
+    if (n != (long)backup_size || memcmp(check, backup, backup_size) != 0) {
+        bisr_set_error("read-back check failed: the file does not contain what was written");
+        return 0;
+    }
+    return 1;
 }
 
 void arm7_flush_save(void) {
     if (!backup_dirty || !backup_path) return;
     /* BISR: written to <save>.tmp and then swapped in, so a crash or power loss while
      * saving can no longer leave a truncated save file. On failure the old file stays and
-     * the next flush tries again. */
-    static int reported;
-    if (bisr_write_file_atomic(backup_path, backup, backup_size)) { backup_dirty = 0; reported = 0; return; }
-    if (!reported) fprintf(stderr, "  [arm7] Spielstand konnte nicht geschrieben werden: %s\n", backup_path);
-    reported = 1;
+     * the next flush tries again. BISR 0.2.9: the result is read back and compared. */
+    uint32_t lo = sv.lo, hi = sv.hi;
+    if (save_write_file()) {
+        backup_dirty = 0;
+        sv.file_writes++;
+        sv.lo = UINT32_MAX;
+        sv.hi = 0;
+        fprintf(stderr, "  [save] file written and checked: %s (%lu bytes; game changed 0x%04lx-0x%04lx; "
+                        "%u writes, %u verifies, %u verify failures so far)\n",
+                backup_path, (unsigned long)backup_size, (unsigned long)(lo == UINT32_MAX ? 0 : lo),
+                (unsigned long)hi, sv.writes, sv.verifies, sv.verify_failed);
+        if (sv.error || sv.file_writes == 1 || sv.file_errors) {
+            char m[384];
+            snprintf(m, sizeof m, "Save file written (%s)", backup_path);
+            save_message(0, m);
+        }
+        return;
+    }
+    sv.file_errors++;
+    char m[384];
+    snprintf(m, sizeof m, "SAVE FILE NOT WRITTEN: %s (%s). Retrying; do not close the game yet.",
+             backup_path, bisr_last_error());
+    fprintf(stderr, "  [save] ERROR %u: could not write %s: %s. The previous file is unchanged.\n",
+            sv.file_errors, backup_path, bisr_last_error());
+    if (!sv.error || sv.file_errors < 4) save_message(1, m);
+}
+
+/* BISR 0.2.9: at exit. Retries for a few seconds (a virus scanner or backup program can keep the
+ * file open for a moment). 1 = everything the game wrote is in the file. */
+int arm7_flush_save_final(void) {
+    if (!backup_dirty || !backup_path) return 1;
+    for (int attempt = 0; attempt < 10; attempt++) {
+        arm7_flush_save();
+        if (!backup_dirty) return 1;
+        bisr_sleep_ms(300);
+    }
+    fprintf(stderr, "  [save] ERROR: the game's newest save could not be written to %s (%s)\n",
+            backup_path, bisr_last_error());
+    return 0;
+}
+
+int arm7_save_status(const char **message, unsigned *serial) {
+    if (message) *message = sv.message;
+    if (serial) *serial = sv.serial;
+    return sv.error;
 }
 
 /* BISR 0.2.7: once per frame. The game writes its save in many small card commands; the file
  * is written as soon as they have stopped for 10 frames (~170 ms), instead of only every
  * 2 seconds, so a crash or a killed process right after saving in game loses nothing. While
- * the game keeps writing, the file is still updated at least every 120 frames. */
+ * the game keeps writing, the file is still updated at least every 120 frames.
+ * BISR 0.2.9: after a failed write the next try comes 30 frames later (was 120). */
+static unsigned backup_retry_wait;   /* BISR 0.2.9: frames until the next try after a failure */
+
 void arm7_save_vblank(void) {
-    if (!backup_dirty) { backup_quiet_frames = backup_dirty_frames = 0; return; }
+    if (!backup_dirty) { backup_quiet_frames = backup_dirty_frames = backup_retry_wait = 0; return; }
     backup_quiet_frames++;
     backup_dirty_frames++;
+    if (backup_retry_wait) { backup_retry_wait--; return; }
     if (backup_quiet_frames >= 10 || backup_dirty_frames >= 120) {
+        bisr_set_replace_patience_ms(100);   /* in game: do not hold up the game for long */
         arm7_flush_save();
+        bisr_set_replace_patience_ms(1000);
         if (!backup_dirty) backup_quiet_frames = backup_dirty_frames = 0;
-        else backup_dirty_frames = 0;   /* write failed: try again in 120 frames, not every frame */
+        else backup_retry_wait = 30;   /* write failed: try again in 30 frames, not every frame */
     }
 }
 
-static int backup_range_ok(uint32_t addr, uint32_t len) {
-    return addr < backup_size && len <= backup_size - addr;
+/* BISR 0.2.9: a serial EEPROM ignores the address bits above its size, so an address past the
+ * end wraps around (the game never does this; logged when it happens). */
+static uint32_t backup_addr(uint32_t addr) {
+    if (addr < backup_size) return addr;
+    sv.wrapped++;
+    if (sv.wrapped <= 5) fprintf(stderr, "  [save] address 0x%x past the end of the %lu-byte save memory wraps around\n",
+                                 addr, (unsigned long)backup_size);
+    return (backup_size & (backup_size - 1)) == 0 ? addr & (backup_size - 1) : addr % backup_size;
 }
 
 static void card_finish(uint32_t result) {
     if (card_cmd_buf) wr32(card_cmd_buf + 0, result);   /* cmd->result */
     reply(TAG_FS, 1, 0);
+}
+
+static void save_changed(uint32_t dst, uint32_t len) {
+    if (!len) return;
+    backup_dirty = 1;
+    backup_quiet_frames = 0;   /* BISR 0.2.7 */
+    uint32_t end = dst + len - 1;
+    if (dst >= backup_size || len > backup_size - dst) { dst = 0; end = backup_size - 1; }   /* wrapped */
+    if (dst < sv.lo) sv.lo = dst;
+    if (end > sv.hi) sv.hi = end;
 }
 
 static void card_command(uint32_t data) {
@@ -133,13 +265,22 @@ static void card_command(uint32_t data) {
         card_cmd_buf = data;
         HLE(SIMULIERT, "ARM7 Karte: INIT (Befehlspuffer uebernommen, Erfolg gemeldet)");
         fprintf(stderr, "  [arm7] Karte: Befehlspuffer bei %08x\n", data);
-        card_finish(0);
+        card_finish(CARD_OK);
         return;
     }
     backup_init();
     uint32_t src = card_cmd_buf ? rd32(card_cmd_buf + CMD_SRC) : 0;
     uint32_t dst = card_cmd_buf ? rd32(card_cmd_buf + CMD_DEST) : 0;
     uint32_t len = card_cmd_buf ? rd32(card_cmd_buf + CMD_LEN) : 0;
+    uint32_t caps = card_cmd_buf ? rd32(card_cmd_buf + CMD_CAPS) : 0;
+    if (len > backup_size) len = backup_size;   /* the SDK sends at most 256 bytes per command */
+    if (save_verbose() && data != CARD_REQ_INIT)
+        fprintf(stderr, "  [save] card %s src %08x dst %08x len %u\n", card_req_name(data), src, dst, len);
+    if (caps && data >= CARD_REQ_READ_BACKUP && data <= CARD_REQ_VERIFY_BACKUP && !(caps & (1u << data))) {
+        static int warned;
+        if (warned++ < 5)   /* still carried out: the save must not be lost because of this */
+            fprintf(stderr, "  [save] note: card command %s is not in the memory's caps 0x%04x\n", card_req_name(data), caps);
+    }
     switch (data) {
     case CARD_REQ_INIT:
         card_expect_ptr = 1;   /* Antwort erst nach der Pufferadresse */
@@ -147,47 +288,85 @@ static void card_command(uint32_t data) {
     case CARD_REQ_IDENTIFY: {
         uint32_t size = card_cmd_buf ? rd32(card_cmd_buf + CMD_SIZE) : 0;
         if (size && size <= BACKUP_MAX) backup_size = size;
+        uint8_t st = card_cmd_buf ? rd8(card_cmd_buf + CMD_INITIAL_STATUS) : 0;
+        backup_status_reg = st == 0xff ? 0 : st;   /* CARDi_InitStatusRegister */
+        static int shown;
+        if (!shown++)
+            fprintf(stderr, "  [save] game identified its save memory: type 0x%04x, %lu bytes, page %u, caps 0x%04x\n",
+                    card_cmd_buf ? rd32(card_cmd_buf + CMD_TYPE) : 0, (unsigned long)backup_size,
+                    card_cmd_buf ? rd32(card_cmd_buf + CMD_PAGE) : 0, caps);
         HLE(SIMULIERT, "ARM7 Karte: IDENTIFY (Spielstandspeicher vorhanden)");
-        card_finish(0);
+        card_finish(CARD_OK);
         return;
     }
     case CARD_REQ_READ_BACKUP:
-        if (!backup_range_ok(src, len)) { HLE(FEHLT, "ARM7 Karte: Spielstand lesen ausserhalb des Speichers"); card_finish(0); return; }
-        for (uint32_t i = 0; i < len; i++) wr8(dst + i, backup[src + i]);
+        sv.reads++;
+        for (uint32_t i = 0; i < len; i++) wr8(dst + i, backup[backup_addr(src + i)]);
         HLE(SIMULIERT, "ARM7 Karte: Spielstand lesen (aus Datei bzw. leer = 0xFF)");
-        card_finish(0);
+        card_finish(CARD_OK);
         return;
     case CARD_REQ_WRITE_BACKUP:
     case CARD_REQ_PROGRAM_BACKUP:
         /* beobachtet (Befehl 8): Quelle = RAM, Ziel = Spielstand-Adresse */
-        if (!backup_range_ok(dst, len)) { HLE(FEHLT, "ARM7 Karte: Spielstand schreiben ausserhalb des Speichers"); card_finish(0); return; }
-        for (uint32_t i = 0; i < len; i++) backup[dst + i] = rd8(src + i);
-        backup_dirty = 1;
-        backup_quiet_frames = 0;   /* BISR 0.2.7 */
+        sv.writes++;
+        for (uint32_t i = 0; i < len; i++) backup[backup_addr(dst + i)] = rd8(src + i);
+        save_changed(dst, len);
         HLE(SIMULIERT, "ARM7 Karte: Spielstand schreiben/programmieren");
-        card_finish(0);
+        card_finish(CARD_OK);
         return;
     case CARD_REQ_VERIFY_BACKUP: {
         /* beobachtet (Befehl 9, direkt nach 8 mit gleichen Werten): vergleichen */
-        if (!backup_range_ok(dst, len)) { HLE(FEHLT, "ARM7 Karte: Spielstand pruefen ausserhalb des Speichers"); card_finish(0); return; }
-        int same = 1;
-        for (uint32_t i = 0; i < len && same; i++) same = backup[dst + i] == rd8(src + i);
+        sv.verifies++;
+        uint32_t bad = UINT32_MAX;
+        for (uint32_t i = 0; i < len && bad == UINT32_MAX; i++)
+            if (backup[backup_addr(dst + i)] != rd8(src + i)) bad = i;
         HLE(SIMULIERT, "ARM7 Karte: Spielstand pruefen");
-        card_finish(same ? 0 : 1);   /* 1 = CARD_RESULT_FAILURE (angenommen) */
-        return;
-    }
-    default: {
-        static int shown;
-        HLE(FEHLT, "ARM7 Karte: Befehl ohne Implementierung (Erfolg gemeldet)");
-        if (shown++ < 10) {
-            fprintf(stderr, "  [arm7] Karte: Befehl %u, Puffer:", data);
-            for (int i = 0; i < 12 && card_cmd_buf; i++) fprintf(stderr, " %08x", rd32(card_cmd_buf + 4 * (uint32_t)i));
-            fprintf(stderr, "\n");
+        if (bad != UINT32_MAX) {
+            sv.verify_failed++;
+            fprintf(stderr, "  [save] game's verify found a difference at 0x%04x (save memory %02x, RAM %02x)\n",
+                    dst + bad, backup[backup_addr(dst + bad)], rd8(src + bad));
         }
-        card_finish(0);
+        card_finish(bad == UINT32_MAX ? CARD_OK : CARD_FAILURE);
         return;
     }
+    case CARD_REQ_READ_STATUS:
+        /* BISR 0.2.9: status register (write-in-progress never set: writes finish at once) */
+        wr8(dst, backup_status_reg);
+        card_finish(CARD_OK);
+        return;
+    case CARD_REQ_WRITE_STATUS:
+        backup_status_reg = (uint8_t)(rd8(src) & 0x0c);   /* block-protect bits */
+        card_finish(CARD_OK);
+        return;
+    case CARD_REQ_ERASE_SECTOR_BACKUP:
+    case CARD_REQ_ERASE_SUBSECTOR_BACKUP:
+    case CARD_REQ_ERASE_CHIP_BACKUP:
+        /* BISR 0.2.9: FLASH only (this game's EEPROM has no erase: its caps forbid it, see below) */
+        if (caps && !(caps & (1u << data))) break;
+        if (data == CARD_REQ_ERASE_CHIP_BACKUP) { dst = 0; len = backup_size; }
+        for (uint32_t i = 0; i < len; i++) backup[backup_addr(dst + i)] = 0xff;
+        save_changed(dst, len);
+        card_finish(CARD_OK);
+        return;
+    case CARD_REQ_ACK:
+    case CARD_REQ_READ_ID:
+        card_finish(CARD_OK);   /* as before 0.2.9 (the ARM9 reads the chip ID itself) */
+        return;
+    default:
+        break;
     }
+    /* BISR 0.2.9: like the real ARM7 (CARDi_TaskThread): a command the memory type does not
+     * support is answered with CARD_RESULT_UNSUPPORTED (was: success without doing anything,
+     * which a game could take for a completed save). */
+    sv.unsupported++;
+    HLE(FEHLT, "ARM7 Karte: Befehl nicht unterstuetzt (CARD_RESULT_UNSUPPORTED)");
+    if (sv.unsupported <= 10) {
+        fprintf(stderr, "  [save] card command %u (%s) not supported: answered UNSUPPORTED. Buffer:", data,
+                card_req_name(data));
+        for (int i = 0; i < 12 && card_cmd_buf; i++) fprintf(stderr, " %08x", rd32(card_cmd_buf + 4 * (uint32_t)i));
+        fprintf(stderr, "\n");
+    }
+    card_finish(CARD_UNSUPPORTED);
 }
 
 /* ---------------------------------------------------------------- Kanal 5: Uhr */

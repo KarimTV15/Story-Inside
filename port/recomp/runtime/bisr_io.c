@@ -4,6 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* BISR 0.2.9: why the last file operation failed (shown in the log, the window and BISR.exe) */
+static char last_error[256] = "no error";
+static unsigned replace_patience_ms = 1000;
+void bisr_set_replace_patience_ms(unsigned ms) { replace_patience_ms = ms; }
+void bisr_set_error(const char *text) { snprintf(last_error, sizeof last_error, "%s", text); }
+const char *bisr_last_error(void) { return last_error; }
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -58,15 +65,42 @@ int bisr_mkdir(const char *path) {
     return r;
 }
 
+static void set_win_error(const char *what, DWORD code) {
+    char msg[200] = "";
+    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, msg, sizeof msg, NULL);
+    size_t n = strlen(msg);
+    while (n && (msg[n - 1] == '\n' || msg[n - 1] == '\r' || msg[n - 1] == ' ' || msg[n - 1] == '.')) msg[--n] = 0;
+    snprintf(last_error, sizeof last_error, "%s: Windows error %lu (%s)", what, (unsigned long)code, msg);
+}
+
+/* BISR 0.2.9: a virus scanner, search indexer or backup/sync program can keep the save open
+ * for a moment; MoveFileEx then fails with "sharing violation" / "access denied". Retried for
+ * about a second before the write counts as failed (the caller keeps the data and tries again). */
 static int replace_file(const char *from, const char *to) {
     wchar_t *wf = widen(from), *wt = widen(to);
-    int ok = wf && wt && MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    int ok = 0;
+    if (wf && wt) {
+        for (unsigned waited = 0; !ok; waited += 50) {
+            ok = MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+            if (!ok) {
+                DWORD e = GetLastError();
+                set_win_error("replacing the save file", e);
+                if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) break;
+                if (waited >= replace_patience_ms) break;
+                Sleep(50);
+            }
+        }
+    } else {
+        bisr_set_error("path is not valid UTF-8");
+    }
     free(wf);
     free(wt);
     return ok;
 }
 
 static int flush_to_disk(FILE *f) { return _commit(_fileno(f)) == 0; }
+static void set_errno_error(const char *what) { set_win_error(what, GetLastError()); }
+void bisr_sleep_ms(unsigned ms) { Sleep(ms); }
 
 void bisr_remove(const char *path) {
     wchar_t *wp = widen(path);
@@ -81,9 +115,19 @@ void bisr_remove(const char *path) {
 void bisr_utf8_args(int *argc, char ***argv) { (void)argc; (void)argv; }
 FILE *bisr_fopen(const char *path, const char *mode) { return fopen(path, mode); }
 int bisr_mkdir(const char *path) { return mkdir(path, 0755) == 0 || errno == EEXIST ? 0 : -1; }
-static int replace_file(const char *from, const char *to) { return rename(from, to) == 0; }
+#include <time.h>
+static void set_errno_error(const char *what) { snprintf(last_error, sizeof last_error, "%s: %s", what, strerror(errno)); }
+static int replace_file(const char *from, const char *to) {
+    if (rename(from, to) == 0) return 1;
+    set_errno_error("replacing the save file");
+    return 0;
+}
 static int flush_to_disk(FILE *f) { return fsync(fileno(f)) == 0; }
 void bisr_remove(const char *path) { remove(path); }
+void bisr_sleep_ms(unsigned ms) {
+    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+}
 #endif
 
 static char *tmp_name(const char *path) {
@@ -98,11 +142,13 @@ int bisr_write_file_atomic(const char *path, const void *data, size_t size) {
     if (!tmp) return 0;
     FILE *f = bisr_fopen(tmp, "wb");
     int ok = f != NULL;
+    if (!f) set_errno_error("creating the temporary save file");
     if (f) {
         ok = fwrite(data, 1, size, f) == size;
+        if (!ok) set_errno_error("writing the temporary save file (disk full?)");
         ok = fflush(f) == 0 && ok;
-        ok = flush_to_disk(f) && ok;
-        ok = fclose(f) == 0 && ok;
+        if (ok && !flush_to_disk(f)) { set_errno_error("flushing the save file to disk"); ok = 0; }
+        if (fclose(f) != 0 && ok) { set_errno_error("closing the temporary save file"); ok = 0; }
     }
     if (ok) ok = replace_file(tmp, path);
     if (!ok) bisr_remove(tmp);   /* the old file stays as it was */
@@ -131,6 +177,7 @@ static FILE *complete_tmp(const char *path, size_t expect) {
 long bisr_read_file(const char *path, void *buf, size_t max, size_t expect) {
     FILE *f = bisr_fopen(path, "rb");
     if (!f) {
+        set_errno_error("opening the save file");
         f = complete_tmp(path, expect);   /* crash between writing and replacing on the first save */
     } else if (expect && file_size(f) != (long)expect) {
         /* BISR 0.2.7: a save of the wrong size (truncated by an old version or a disk
@@ -142,6 +189,7 @@ long bisr_read_file(const char *path, void *buf, size_t max, size_t expect) {
     }
     if (!f) return -1;
     long n = (long)fread(buf, 1, max, f);
+    if (ferror(f)) { set_errno_error("reading the save file"); n = -1; }
     fclose(f);
     return n;
 }

@@ -25,3 +25,11 @@ int bisr_write_file_atomic(const char *path, const void *data, size_t size);
  * expect bytes exists (crash between writing and replacing on the very first save),
  * that one is used. Returns the number of bytes read, or -1 if there is no file. */
 long bisr_read_file(const char *path, void *buf, size_t max, size_t expect);
+
+/* BISR 0.2.9: text of the last failure of the functions above ("replacing the save file:
+ * Windows error 32 (...)"); bisr_set_error replaces it. */
+const char *bisr_last_error(void);
+void bisr_set_error(const char *text);
+void bisr_sleep_ms(unsigned ms);
+/* Windows: how long a replace blocked by another program is retried (default 1000 ms) */
+void bisr_set_replace_patience_ms(unsigned ms);

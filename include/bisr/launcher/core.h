@@ -97,6 +97,7 @@ struct HomeInput {
     bool hashing = false, building = false, downloading = false, game_running = false;
     bool last_build_failed = false;        // the last build in this session failed or was cancelled
     BuildStatus build = BuildStatus::None;
+    const struct SaveSnapshot* save = nullptr;   // BISR 0.2.9: save file of this release, if known
 };
 struct HomeState {
     std::vector<StatusChip> chips;
@@ -172,6 +173,19 @@ bool all_ok(const std::vector<ToolCheck>& checks);
 bool only_downloads_missing(const std::vector<ToolCheck>& checks);
 
 // ---------------------------------------------------------------- saves
+// BISR 0.2.9: what the save file looked like before and after a game session, so BISR.exe can
+// say whether the game saved (instead of always "your progress is saved").
+inline constexpr std::uintmax_t kSaveSize = 8192;   // the game's 64-kbit EEPROM
+struct SaveSnapshot {
+    bool exists = false;
+    std::uintmax_t size = 0;
+    fs::file_time_type mtime{};
+};
+SaveSnapshot snapshot_save(const fs::path& save);
+std::string describe_save(const SaveSnapshot& s);
+// Status line after the game process ended (exit code of the game).
+std::string game_end_message(int exit_code, const SaveSnapshot& before, const SaveSnapshot& after);
+
 // Copies the save into <saves>/backups/bis-<stamp>.sav unless the newest backup is identical,
 // then keeps only the newest `keep` backups. Returns the new backup, or empty if none was made.
 fs::path backup_save(const fs::path& save_file, std::string_view stamp, std::size_t keep = 10);

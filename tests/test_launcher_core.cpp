@@ -256,6 +256,34 @@ TEST_CASE("launcher: save backups skip duplicates and keep the newest") {
     fs::remove_all(d);
 }
 
+TEST_CASE("launcher: save status after a game session (0.2.9)") {
+    auto d = fresh_dir("bisr_test_save_status");
+    auto save = d / "bis.sav";
+    const auto none = snapshot_save(save);
+    CHECK(!none.exists);
+    CHECK(describe_save(none).find("No save file yet") != std::string::npos);
+    CHECK(game_end_message(0, none, none).find("not changed") != std::string::npos);
+    write(save, std::string(kSaveSize, '\xff'));
+    const auto first = snapshot_save(save);
+    CHECK(first.exists && first.size == kSaveSize);
+    CHECK(describe_save(first) == "Save file present (8 KiB).");
+    CHECK(game_end_message(0, none, first).find("was written") != std::string::npos);
+    CHECK(game_end_message(0, first, first).find("not changed") != std::string::npos);
+    // written again: a different modification time counts as a save
+    std::error_code ec;
+    fs::last_write_time(save, first.mtime + std::chrono::seconds(5), ec);
+    const auto second = snapshot_save(save);
+    CHECK(game_end_message(0, first, second).find("was written") != std::string::npos);
+    // exit code 5: the game could not write the save; never reported as saved
+    const auto m5 = game_end_message(5, first, second);
+    CHECK(m5.find("could NOT write") != std::string::npos);
+    CHECK(m5.find("[save]") != std::string::npos);
+    CHECK(game_end_message(7, first, first).find("code 7") != std::string::npos);
+    write(save, "short");
+    CHECK(describe_save(snapshot_save(save)).find("5 bytes") != std::string::npos);
+    fs::remove_all(d);
+}
+
 TEST_CASE("launcher: Windows argument quoting") {
     CHECK(quote_windows_arg("plain") == "plain");
     CHECK(quote_windows_arg("") == "\"\"");
@@ -386,4 +414,21 @@ TEST_CASE("launcher: settings pages match the navigation") {
         CHECK(n >= 1);
         CHECK(n <= 12);   // short pages (they scroll on small screens)
     }
+}
+
+TEST_CASE("launcher: home shows the save file (0.2.9)") {
+    auto r = report("CLJP", kSha);
+    HomeInput in;
+    in.rom = &r;
+    in.build = BuildStatus::Ready;
+    SaveSnapshot s;
+    in.save = &s;
+    CHECK(!has_chip(home_state(in), "Save file found", ChipTone::Good));
+    s.exists = true;
+    s.size = kSaveSize;
+    CHECK(has_chip(home_state(in), "Save file found", ChipTone::Good));
+    s.size = 100;
+    CHECK(has_chip(home_state(in), "Save file size unexpected", ChipTone::Warn));
+    in.game_running = true;
+    CHECK(home_state(in).next_step.find("Save in the game's menu") != std::string::npos);
 }

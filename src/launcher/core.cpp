@@ -249,7 +249,11 @@ HomeState home_state(const HomeInput& in) {
         if (in.build == BuildStatus::Outdated) chip("Rebuild recommended", ChipTone::Warn);
         chip("Game ready", ChipTone::Good);
         s.headline = in.game_running ? "The game is running" : "Ready to play";
-        s.next_step = in.game_running ? "Close the game window to return here. Your progress is saved by the game."
+        if (in.save && in.save->exists)   // BISR 0.2.9
+            chip(in.save->size == kSaveSize ? "Save file found" : "Save file size unexpected",
+                 in.save->size == kSaveSize ? ChipTone::Good : ChipTone::Warn);
+        s.next_step = in.game_running ? "Close the game window to return here. Save in the game's menu: BISR writes "
+                                        "the save file a moment later and shows a message if that fails."
                       : in.build == BuildStatus::Outdated
                           ? "Click PLAY. Rebuilding with this BISR version is recommended."
                           : "Click PLAY.";
@@ -559,6 +563,46 @@ bool only_downloads_missing(const std::vector<ToolCheck>& checks) {
 }
 
 // ---------------------------------------------------------------- saves
+
+SaveSnapshot snapshot_save(const fs::path& save) {
+    SaveSnapshot s;
+    std::error_code ec;
+    if (!fs::is_regular_file(save, ec)) return s;
+    s.exists = true;
+    s.size = fs::file_size(save, ec);
+    if (ec) s.size = 0;
+    s.mtime = fs::last_write_time(save, ec);
+    return s;
+}
+
+std::string describe_save(const SaveSnapshot& s) {
+    if (!s.exists) return "No save file yet. The game creates it the first time it starts.";
+    if (s.size == kSaveSize) return "Save file present (8 KiB).";
+    return "The save file has " + std::to_string(s.size) + " bytes instead of " + std::to_string(kSaveSize) +
+           ". The game may not accept it; older copies are in saves\\backups.";
+}
+
+std::string game_end_message(int exit_code, const SaveSnapshot& before, const SaveSnapshot& after) {
+    const bool changed = after.exists && (!before.exists || before.size != after.size || before.mtime != after.mtime);
+    switch (exit_code) {
+    case 0:
+        return changed ? "Game closed. The save file was written during this session."
+                       : "Game closed. The save file was not changed (the game did not save in this session).";
+    case 5:
+        return "The game could NOT write your save file: progress saved in the game during this session is "
+               "not stored. See logs\\game.log (lines with [save]) for the reason; check that the data folder "
+               "is not read-only and that no other program is blocking it.";
+    case 2:
+        return "The game program did not accept its start options (exit code 2). Click REBUILD GAME; "
+               "if it happens again, please report logs\\game.log.";
+    case 3: return "The game window could not be opened (exit code 3). See logs\\game.log.";
+    case 4: return "The game could not read the ROM file (exit code 4). Select the ROM again and click PLAY.";
+    default:
+        return "The game stopped with code " + std::to_string(exit_code) +
+               (changed ? ". The save file was written during this session." : ".") +
+               " Please report logs\\game.log (it contains no game data).";
+    }
+}
 
 fs::path backup_save(const fs::path& save_file, std::string_view stamp, std::size_t keep) {
     std::error_code ec;

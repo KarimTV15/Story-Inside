@@ -13,3 +13,8 @@ const char *arm7_get_save_path(void);   /* BISR: NULL = kein Spielstand-Datei */
 void arm7_flush_save(void);
 /* BISR 0.2.7: once per frame: writes the file shortly after the game stopped writing */
 void arm7_save_vblank(void);
+/* BISR 0.2.9: at exit: writes the save, retrying for a few seconds. 1 = file is up to date */
+int arm7_flush_save_final(void);
+/* BISR 0.2.9: last save status for the window ("Save file written" / an error).
+ * Returns 1 while the newest game data is not in the file. serial changes with the message. */
+int arm7_save_status(const char **message, unsigned *serial);

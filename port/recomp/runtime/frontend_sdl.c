@@ -112,6 +112,10 @@ static int audio_primed;               /* sound has been queued once: an empty q
 static int show_hints = 1;           /* BISR: BIS_HINTS, on-screen control hints */
 static char stat_text[160];
 static char stat_audio[160];         /* BISR 0.2.6: second line of the F8 display (sound) */
+/* BISR 0.2.9: save file status (frontend_notice): shown at the bottom of the window */
+static char notice_text[400];
+static int notice_error;
+static uint64_t notice_until_ns;   /* 0 = until replaced */
 static int display_hz;
 static char audio_error[96];         /* BISR 0.2.6: why there is no sound (F8, game.log) */
 static int audio_device_frames, audio_device_rate;   /* device buffer, for the latency estimate */
@@ -383,6 +387,22 @@ static void draw_screens(void) {
                                                : "STYLUS: L-stick move  A/LB/RT touch  R3 exit");
     else if (show_hints && arm7_spi_mic_auto_active())
         draw_hint("MICROPHONE: hold M or press L3 to blow");
+    if (notice_text[0] && (!notice_until_ns || now < notice_until_ns)) {   /* BISR 0.2.9 */
+        int w = 0, h = 0;
+        SDL_GetRenderOutputSize(ren, &w, &h);
+        int max_chars = (w - 16) / 8;
+        char line[400];
+        SDL_strlcpy(line, notice_text, sizeof line);
+        if (max_chars > 3 && (int)SDL_strlen(line) > max_chars) { line[max_chars - 3] = 0; SDL_strlcat(line, "...", sizeof line); }
+        float x = 8, y = (float)h - 16;
+        float bw = (float)SDL_strlen(line) * 8.0f + 8.0f;
+        SDL_FRect bg = {x - 4, y - 3, bw, 14};
+        if (notice_error) SDL_SetRenderDrawColor(ren, 160, 0, 0, 220);
+        else SDL_SetRenderDrawColor(ren, 0, 0, 0, 170);
+        SDL_RenderFillRect(ren, &bg);
+        SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+        SDL_RenderDebugText(ren, x, y, line);
+    }
     if (show_fps && stat_text[0]) {
         int w = 0, h = 0;
         SDL_GetRenderOutputSize(ren, &w, &h);
@@ -718,6 +738,18 @@ void frontend_shutdown(void) {
     if (ren) { SDL_DestroyRenderer(ren); ren = NULL; }
     if (win) { SDL_DestroyWindow(win); win = NULL; }
     SDL_Quit();
+}
+
+void frontend_notice(const char *text, int is_error) {
+    SDL_strlcpy(notice_text, text ? text : "", sizeof notice_text);
+    notice_error = is_error;
+    notice_until_ns = is_error ? 0 : SDL_GetTicksNS() + 3000000000ull;
+    if (text && text[0]) fprintf(stderr, "[notice] %s\n", text);
+}
+
+const char *frontend_notice_text(int *is_error) {
+    if (is_error) *is_error = notice_error;
+    return notice_text;
 }
 
 void frontend_wait_close(const char *reason) {

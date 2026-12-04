@@ -219,6 +219,8 @@ struct App {
     bool downloading = false;   // BISR 0.2.6: compiler download running
     bool last_build_failed = false;   // BISR 0.2.8: shown as "Build failed"
     bool game_running_since_reset = false;   // append to game.log after a soft reset
+    fs::path play_save;                       // BISR 0.2.9: save file of the running game
+    SaveSnapshot save_before;                 // ... and how it looked before PLAY
     bool bios_requested = false;   // BISR: setup_game.py asked for an ARM7 BIOS (exit 4)
     HANDLE job{};
     std::ofstream build_log;
@@ -1036,6 +1038,11 @@ void refresh_ui() {
     in.game_running = g.game_running;
     in.last_build_failed = g.last_build_failed;
     in.build = g.build_state.status;
+    SaveSnapshot save;   // BISR 0.2.9
+    if (g.rom && g.rom->id.profile) {
+        save = snapshot_save(g.paths.save_file(g.rom->id.profile->id));
+        in.save = &save;
+    }
     g.home = home_state(in);
     set_text(g.home_headline, g.home.headline);
     set_text(g.home_rom, rom_summary());
@@ -1514,6 +1521,10 @@ void play() {
     const auto save = g.paths.save_file(g.rom->id.profile->id);
     fs::create_directories(save.parent_path(), ec);
     const auto backup = backup_save(save, stamp());
+    if (!g.game_running_since_reset) {       // BISR 0.2.9: compared when the game ends
+        g.play_save = save;
+        g.save_before = snapshot_save(save);
+    }
     fs::create_directories(g.paths.logs(), ec);
     const auto log_path = g.paths.logs() / "game.log";
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
@@ -1553,20 +1564,29 @@ void on_game_done(DWORD code) {
         g.game_running_since_reset = false;
         return;
     }
-    if (code == 0) {
-        set_status("Game closed. Your progress is saved.");
-    } else if (code == 2) {
-        set_status("The game program did not accept its start options (exit code 2). Click REBUILD GAME; "
-                   "if it happens again, please report logs\\game.log.");
-    } else if (code == 3) {
-        set_status("The game window could not be opened (exit code 3). See logs\\game.log.");
-    } else if (code == 4) {
-        set_status("The game could not read the ROM file (exit code 4). Select the ROM again and click PLAY.");
-    } else {
-        set_status("The game stopped with code " + std::to_string(code) +
-                   ". Please report logs\\game.log (it contains no game data).");
+    // BISR 0.2.9: say what happened to the save file, from the file itself and the exit code
+    const auto save_after = snapshot_save(g.play_save);
+    set_status(game_end_message(static_cast<int>(code), g.save_before, save_after));
+    log_line("Game ended with code " + std::to_string(code) + ". " + describe_save(save_after));
+    if (code == 0 || code == 5) {
+        // the game's own save log lines, so the result is visible here
+        const std::string text = read_text(g.paths.logs() / "game.log");
+        std::string lines;
+        std::size_t pos = 0;
+        int n = 0;
+        while (pos < text.size() && n < 12) {
+            std::size_t end = text.find('\n', pos);
+            if (end == std::string::npos) end = text.size();
+            const std::string line = text.substr(pos, end - pos);
+            if (line.find("[save] file written") != std::string::npos || line.find("[save] ERROR") != std::string::npos ||
+                line.find("SAVE COULD NOT") != std::string::npos) {
+                lines += line + "\n";
+                ++n;
+            }
+            pos = end + 1;
+        }
+        if (!lines.empty()) log_line("Save log of this session:\n" + lines);
     }
-    log_line("Game ended with code " + std::to_string(code));
     if (code != 0) {
         // BISR: show the end of the game's own output, so the cause is visible without opening files
         const std::string text = read_text(g.paths.logs() / "game.log");

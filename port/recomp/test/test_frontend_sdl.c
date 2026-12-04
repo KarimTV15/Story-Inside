@@ -336,6 +336,24 @@ static void test_layouts(void) {
     setenv_both("BIS_FULLSCREEN", "0");
 }
 
+/* BISR 0.2.9: a save error is drawn as a red line at the bottom of the window and stays;
+ * a "written" message replaces it */
+static void test_save_notice(void) {
+    start("vertical", "auto");
+    frontend_notice("SAVE FILE NOT WRITTEN: test", 1);
+    int err = 0;
+    CHECK(strstr(frontend_notice_text(&err), "NOT WRITTEN") != NULL && err == 1);
+    for (int i = 0; i < 3; i++) frame();
+    SDL_Surface *s = shot("save_error_notice.bmp");
+    if (s) { CHECK(dominant(s, 5, (float)s->h - 12) == 'r'); SDL_DestroySurface(s); }
+    frontend_notice("Save file written (test)", 0);
+    CHECK(strstr(frontend_notice_text(&err), "written") != NULL && err == 0);
+    frame();
+    s = shot("save_ok_notice.bmp");
+    if (s) { CHECK(dominant(s, 5, (float)s->h - 12) != 'r'); SDL_DestroySurface(s); }
+    stop();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) outdir = argv[1];
     /* On macOS SDL 3 asks for OpenGL for every window except on the "dummy" driver, and the
@@ -355,7 +373,8 @@ int main(int argc, char **argv) {
     test_controller_and_stylus();
     test_release_on_focus_loss_and_unplug();
     test_layouts();
+    test_save_notice();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    printf("OK - frontend (offscreen, virtual gamepad): controller, stylus, layouts\n");
+    printf("OK - frontend (offscreen, virtual gamepad): controller, stylus, layouts, save notice\n");
     return 0;
 }

@@ -14,6 +14,16 @@
 #include "arm7_hle.h"
 #include "arm7_spi.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <direct.h>
+static void rmdir_portable(const char *p) { _rmdir(p); }
+#else
+#include <unistd.h>
+static void rmdir_portable(const char *p) { rmdir(p); }
+#endif
+
 /* ---------------------------------------------------------------- fakes */
 
 static uint8_t mem[0x400000];
@@ -83,8 +93,18 @@ static int phase_write(const char *path) {
     wr8(RAM_SRC + 5, (uint8_t)(pattern(5) ^ 1));
     CHECK(request(VERIFY_BACKUP, RAM_SRC, 0x0000, 0x2000) != 0);      /* mismatch detected */
 
-    /* Out of range writes are refused without touching memory */
-    request(WRITE_BACKUP, RAM_SRC, 0x1ff0, 0x20);
+    /* BISR 0.2.9: past the end the address wraps around like on a serial EEPROM (it was
+     * refused before). Written back with the original bytes, so the file is unchanged. */
+    for (uint32_t i = 0; i < 0x20; i++) wr8(RAM_SRC + 0x3000 + i, i < 0x10 ? pattern(0x1ff0 + i) : (uint8_t)(0xa0 + i));
+    CHECK(request(WRITE_BACKUP, RAM_SRC + 0x3000, 0x1ff0, 0x20) == 0);
+    CHECK(request(READ_BACKUP, 0x0000, RAM_DST, 0x10) == 0);
+    CHECK(rd8(RAM_DST) == 0xb0 && rd8(RAM_DST + 0xf) == 0xbf);
+    CHECK(request(READ_BACKUP, 0x1ff0, RAM_DST, 0x10) == 0);
+    CHECK(rd8(RAM_DST) == pattern(0x1ff0) && rd8(RAM_DST + 0xf) == pattern(0x1fff));
+    CHECK(request(VERIFY_BACKUP, RAM_SRC, 0x0000, 0x2000) != 0);   /* 0x0000-0x000f overwritten */
+    wr8(RAM_SRC + 5, pattern(5));
+    CHECK(request(WRITE_BACKUP, RAM_SRC, 0x0000, 0x10) == 0);
+    CHECK(request(VERIFY_BACKUP, RAM_SRC, 0x0000, 0x2000) == 0);
 
     /* BISR 0.2.7: written by the per-frame check 10 frames after the last write, not before */
     for (int i = 0; i < 9; i++) arm7_save_vblank();
@@ -128,6 +148,198 @@ static int phase_read(const char *path) {
     CHECK(request(READ_BACKUP, 0x1000, RAM_DST, 0x10) == 0);
     CHECK(rd8(RAM_DST) == pattern(0x1000));
     remove(path);
+    return failures != 0;
+}
+
+/* ---------------------------------------------------------------- BISR 0.2.9
+ * The game's own save sequence, replayed with synthetic data. Order and shape of the card
+ * requests follow the game's backup.c / saveIO.c (mlbis-decomp, CC0) and the NitroSDK of the
+ * game: CARD_IdentifyBackup(EEPROM 64 kbit) = spec filled by the ARM9, IDENTIFY, READ 1 byte;
+ * CARD_ReadEepromAsync = READ_BACKUP in 256-byte steps through the SDK's page buffer;
+ * CARD_WriteAndVerifyEepromAsync = PROGRAM_BACKUP + VERIFY_BACKUP per 256-byte step.
+ * Layout: header 8 bytes at 0, info at 8, field at 0x0c, 4 copies of 0x5f4 bytes (stride 0x7ec)
+ * from 0x10, last 2 bytes of each block a 16-bit checksum. No game data is used. */
+#define CACHE_BUF 0x02130000u   /* CARDiCommon.backup_cache_page_buf */
+#define GAME_RAM  0x02140000u   /* the game's SaveData in RAM */
+#define COPY_SIZE 0x5f4u
+#define COPY_STRIDE 0x7ecu
+enum { ERASE_SECTOR = 11, READ_STATUS = 13 };
+
+static void sdk_identify_eeprom_64k(void) {
+    for (uint32_t i = 0x04; i < 0x60; i += 4) wr32(CMD_BUF + i, 0);
+    wr32(CMD_BUF + 0x04, 0x0d01);           /* CARD_BACKUP_TYPE_EEPROM_64KBITS */
+    wr32(CMD_BUF + 0x18, 0x2000);           /* total_size */
+    wr32(CMD_BUF + 0x1c, 0x20);             /* sect_size */
+    wr32(CMD_BUF + 0x24, 0x20);             /* page_size */
+    wr32(CMD_BUF + 0x28, 2);                /* addr_width */
+    wr8(CMD_BUF + 0x54, 0x00);              /* initial_status */
+    wr32(CMD_BUF + 0x58, 0x3fu | 1u << 6 | 1u << 8 | 1u << 9 | 1u << 13 | 1u << 14);   /* caps */
+    CHECK(request(IDENTIFY, 0, 0, 0) == 0);
+    CHECK(request(READ_BACKUP, 0, CACHE_BUF, 1) == 0);
+}
+
+/* CARDi_RequestStreamCommandCore: returns the last cmd->result */
+static uint32_t sdk_read(uint32_t src, uint32_t ram, uint32_t len) {
+    while (len) {
+        uint32_t n = len < 256 ? len : 256;
+        uint32_t r = request(READ_BACKUP, src, CACHE_BUF, n);
+        if (r) return r;
+        for (uint32_t i = 0; i < n; i++) wr8(ram + i, rd8(CACHE_BUF + i));
+        src += n; ram += n; len -= n;
+    }
+    return 0;
+}
+static uint32_t sdk_write_verify(uint32_t ram, uint32_t dst, uint32_t len) {
+    while (len) {
+        uint32_t n = len < 256 ? len : 256;
+        for (uint32_t i = 0; i < n; i++) wr8(CACHE_BUF + i, rd8(ram + i));
+        uint32_t r = request(PROGRAM_BACKUP, CACHE_BUF, dst, n);
+        if (!r) r = request(VERIFY_BACKUP, CACHE_BUF, dst, n);
+        if (r) return r;
+        ram += n; dst += n; len -= n;
+    }
+    return 0;
+}
+
+static uint16_t sum16(uint32_t a, uint32_t len) {
+    uint32_t s = 0;
+    for (uint32_t i = 0; i + 1 < len; i += 2) s += rd16(a + i);
+    return (uint16_t)(s + (s >> 16));
+}
+/* backupWrite(dst, src, len, addChecksum = TRUE) */
+static uint32_t game_backup_write(uint32_t off, uint32_t len) {
+    wr16(GAME_RAM + off + len - 2, sum16(GAME_RAM + off, len - 2));
+    return sdk_write_verify(GAME_RAM + off, off, len);
+}
+static void game_fill_copy(int copy, int generation) {
+    uint32_t base = GAME_RAM + 0x10 + (uint32_t)copy * COPY_STRIDE;
+    for (uint32_t i = 0; i < COPY_SIZE - 2; i++) wr8(base + i, (uint8_t)(i * 7u + (uint32_t)copy * 31u + (uint32_t)generation * 101u));
+}
+/* the expected 8 KiB after the session in game_write */
+static void expected_image(uint8_t *out) {
+    static const uint8_t header[8] = { 'M', 'L', 'R', 'P', 'G', '3', 1, 0 };
+    memset(out, 0xff, 0x2000);
+    for (int c = 0; c < 4; c++) {
+        game_fill_copy(c, c < 2 ? 2 : 0);   /* slot 0 (copies 0, 1) saved twice in game */
+        uint32_t off = 0x10 + (uint32_t)c * COPY_STRIDE;
+        wr16(GAME_RAM + off + COPY_SIZE - 2, sum16(GAME_RAM + off, COPY_SIZE - 2));
+        for (uint32_t i = 0; i < COPY_SIZE; i++) out[off + i] = rd8(GAME_RAM + off + i);
+    }
+    memcpy(out, header, 8);
+    memset(out + 8, 0, 8);   /* info and field0c cleared (zero data, zero checksum) */
+}
+
+static int phase_game_write(const char *path) {
+    puts("3. The game's save sequence (synthetic data): format, save twice, close");
+    bisr_remove(path);
+    arm7_set_save_path(path);
+    send(INIT); send(CMD_BUF); arm7_recv_pop();
+    sdk_identify_eeprom_64k();
+    /* boot: readSaveHeader -> empty memory -> formatSaveData */
+    CHECK(sdk_read(0, GAME_RAM, 8) == 0);
+    CHECK(rd8(GAME_RAM) == 0xff);
+    static const uint8_t header[8] = { 'M', 'L', 'R', 'P', 'G', '3', 1, 0 };
+    for (uint32_t i = 0; i < 8; i++) wr8(GAME_RAM + i, header[i]);
+    CHECK(sdk_write_verify(GAME_RAM, 0, 8) == 0);               /* writeSaveHeader (no checksum) */
+    for (uint32_t i = 8; i < 0x10; i++) wr8(GAME_RAM + i, 0);
+    CHECK(game_backup_write(0x08, 4) == 0);                     /* clearSaveInfo */
+    CHECK(game_backup_write(0x0c, 4) == 0);
+    for (int c = 0; c < 4; c++) {                               /* clearSaveCopy */
+        uint32_t off = 0x10 + (uint32_t)c * COPY_STRIDE;
+        for (uint32_t i = 0; i < COPY_SIZE; i++) wr8(GAME_RAM + off + i, 0);
+        CHECK(game_backup_write(off, COPY_SIZE) == 0);
+    }
+    for (int c = 2; c < 4; c++) {
+        game_fill_copy(c, 0);
+        CHECK(game_backup_write(0x10 + (uint32_t)c * COPY_STRIDE, COPY_SIZE) == 0);
+    }
+    for (int f = 0; f < 10; f++) arm7_save_vblank();
+    const char *msg = NULL;
+    unsigned serial0 = 0;
+    CHECK(arm7_save_status(&msg, &serial0) == 0);
+    CHECK(msg && strstr(msg, "Save file written") != NULL);
+    /* in game: save menu writes slot 0 primary then backup (writeSavePrimary/-Backup) */
+    for (int gen = 1; gen <= 2; gen++) {
+        game_fill_copy(0, gen);
+        game_fill_copy(1, gen);
+        CHECK(game_backup_write(0x10, COPY_SIZE) == 0);
+        CHECK(game_backup_write(0x10 + COPY_STRIDE, COPY_SIZE) == 0);
+        if (gen == 1) for (int f = 0; f < 10; f++) arm7_save_vblank();
+    }
+    /* second save: the window is closed 2 frames later, before the 10-frame write */
+    arm7_save_vblank();
+    arm7_save_vblank();
+    CHECK(arm7_flush_save_final() == 1);
+    CHECK(arm7_save_status(NULL, NULL) == 0);
+    /* EEPROM: erase is not supported (real ARM7: CARD_RESULT_UNSUPPORTED), memory unchanged */
+    CHECK(request(ERASE_SECTOR, 0, 0x10, 0x100) == 3);
+    CHECK(request(READ_BACKUP, 0x10, RAM_DST, 1) == 0 && rd8(RAM_DST) == rd8(GAME_RAM + 0x10));
+    wr8(RAM_DST, 0x55);
+    CHECK(request(READ_STATUS, 0, RAM_DST, 1) == 0 && rd8(RAM_DST) == 0x00);
+    return failures != 0;
+}
+
+static int phase_game_read(const char *path) {
+    puts("4. New process: the game's boot reads its save back unchanged");
+    static uint8_t want[0x2000];
+    expected_image(want);
+    arm7_set_save_path(path);
+    send(INIT); send(CMD_BUF); arm7_recv_pop();
+    sdk_identify_eeprom_64k();
+    CHECK(sdk_read(0, RAM_DST, 0x2000) == 0);
+    uint32_t bad = UINT32_MAX;
+    for (uint32_t i = 0; i < 0x2000 && bad == UINT32_MAX; i++) if (rd8(RAM_DST + i) != want[i]) bad = i;
+    if (bad != UINT32_MAX) printf("  first difference at 0x%04x: %02x, expected %02x\n", bad, rd8(RAM_DST + bad), want[bad]);
+    CHECK(bad == UINT32_MAX);
+    /* the game's checksum test (verifyChecksum) passes for every copy */
+    for (int c = 0; c < 4; c++) {
+        uint32_t a = RAM_DST + 0x10 + (uint32_t)c * COPY_STRIDE;
+        CHECK(sum16(a, COPY_SIZE - 2) == rd16(a + COPY_SIZE - 2));
+    }
+    bisr_remove(path);
+    return failures != 0;
+}
+
+/* A save that cannot be written is reported (status, message) and kept; the write is retried
+ * and succeeds once the problem is gone. The problem here: a file where the save folder
+ * should be (fails for every user, also root, on every system). */
+static int phase_fail(const char *dir) {
+    puts("5. Save folder blocked: error reported, data kept, written after the problem is fixed");
+    char blocker[1024], path[1100];
+    snprintf(blocker, sizeof blocker, "%s/bisr_blocked_dir", dir);
+    snprintf(path, sizeof path, "%s/bis.sav", blocker);
+    bisr_remove(path);
+    rmdir_portable(blocker);
+    FILE *b = bisr_fopen(blocker, "wb");
+    CHECK(b != NULL);
+    if (b) fclose(b);
+    arm7_set_save_path(path);
+    card_init();
+    for (uint32_t i = 0; i < 0x100; i++) wr8(RAM_SRC + i, (uint8_t)(0x5a ^ i));
+    CHECK(request(PROGRAM_BACKUP, RAM_SRC, 0x100, 0x100) == 0);
+    for (int f = 0; f < 10; f++) arm7_save_vblank();
+    const char *msg = NULL;
+    unsigned s1 = 0, s2 = 0;
+    CHECK(arm7_save_status(&msg, &s1) == 1);
+    printf("  status: %s\n", msg ? msg : "(none)");
+    CHECK(msg && strstr(msg, "SAVE FILE NOT WRITTEN") != NULL);
+    /* fixed: the folder exists now; the retry within 30 frames writes the file */
+    bisr_remove(blocker);
+    CHECK(bisr_mkdir(blocker) == 0);
+    int written_after = -1;
+    for (int f = 1; f <= 40 && written_after < 0; f++) {
+        arm7_save_vblank();
+        if (arm7_save_status(NULL, NULL) == 0) written_after = f;
+    }
+    printf("  written %d frames after the folder was fixed\n", written_after);
+    CHECK(written_after >= 25 && written_after <= 31);   /* not every frame: every 30 */
+    CHECK(arm7_save_status(&msg, &s2) == 0 && s2 != s1);
+    uint8_t buf[0x2000];
+    CHECK(bisr_read_file(path, buf, sizeof buf, sizeof buf) == 0x2000);
+    CHECK(buf[0x100] == 0x5a && buf[0x1ff] == (0x5a ^ 0xff) && buf[0] == 0xff);
+    CHECK(arm7_flush_save_final() == 1);   /* nothing left to write */
+    bisr_remove(path);
+    rmdir_portable(blocker);
     return failures != 0;
 }
 
@@ -220,7 +432,51 @@ static int test_kill_during_save(const char *dir, int rounds) {
 }
 #endif
 
+
+#ifdef _WIN32
+/* BISR 0.2.9: Windows. Another program (virus scanner, indexer, backup or sync tool) has the
+ * save open without sharing it: the replace is retried; released within ~1 s the write
+ * succeeds, held longer it fails with a readable reason and the old file stays intact. */
+static HANDLE lock_file(const char *path) {
+    wchar_t w[1100];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1100);
+    return CreateFileW(w, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+static DWORD WINAPI release_later(LPVOID h) { Sleep(300); CloseHandle((HANDLE)h); return 0; }
+static int test_windows_locked_save(const char *dir) {
+    puts("6. Windows: save file held open by another program");
+    char path[1024];
+    snprintf(path, sizeof path, "%s/bisr_locked.sav", dir);
+    uint8_t a[64], b[64], r[64];
+    memset(a, 0x11, sizeof a);
+    memset(b, 0x22, sizeof b);
+    int fail = 0;
+    if (!bisr_write_file_atomic(path, a, sizeof a)) { puts("  first write failed"); return 1; }
+    HANDLE h = lock_file(path);
+    if (h == INVALID_HANDLE_VALUE) { puts("  could not lock"); return 1; }
+    if (bisr_write_file_atomic(path, b, sizeof b)) { puts("  write over a locked file reported success"); fail = 1; }
+    printf("  locked: %s\\n", bisr_last_error());
+    if (!strstr(bisr_last_error(), "Windows error")) fail = 1;
+    CloseHandle(h);
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, a, sizeof r)) { puts("  old save damaged"); fail = 1; }
+    h = lock_file(path);
+    HANDLE t = CreateThread(NULL, 0, release_later, h, 0, NULL);
+    if (!bisr_write_file_atomic(path, b, sizeof b)) { printf("  briefly locked file: %s\\n", bisr_last_error()); fail = 1; }
+    if (t) { WaitForSingleObject(t, INFINITE); CloseHandle(t); }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, b, sizeof r)) { puts("  new save missing"); fail = 1; }
+    bisr_remove(path);
+    puts(fail ? "  FAIL" : "  ok: retried until the other program let go");
+    return fail;
+}
+#endif
+
 int main(int argc, char **argv) {
+    if (argc == 3 && (!strcmp(argv[1], "--game-write") || !strcmp(argv[1], "--game-read") || !strcmp(argv[1], "--fail"))) {
+        int r = !strcmp(argv[1], "--game-write") ? phase_game_write(argv[2])
+              : !strcmp(argv[1], "--game-read") ? phase_game_read(argv[2]) : phase_fail(argv[2]);
+        puts(r ? "FEHLER" : "OK");
+        return r;
+    }
     if (argc == 3 && !strcmp(argv[1], "--read")) {
         int r = phase_read(argv[2]);
         puts(r ? "FEHLER" : "OK");
@@ -244,6 +500,20 @@ int main(int argc, char **argv) {
 #endif
     int r = system(cmd);
     if (r != 0) { puts("FEHLER beim Lesen"); return 1; }
+    /* BISR 0.2.9: each phase in its own process (the card replacement has process-wide state) */
+    static const char *const phases[] = { "--game-write", "--game-read", "--fail" };
+    for (int k = 0; k < 3; k++) {
+        const char *arg = k == 2 ? argv[1] : path;
+#ifdef _WIN32
+        snprintf(cmd, sizeof cmd, "\"\"%s\" %s \"%s\"\"", argv[0], phases[k], arg);
+#else
+        snprintf(cmd, sizeof cmd, "\"%s\" %s \"%s\"", argv[0], phases[k], arg);
+#endif
+        if (system(cmd) != 0) { printf("FEHLER in %s\n", phases[k]); return 1; }
+    }
+#ifdef _WIN32
+    if (test_windows_locked_save(argv[1])) { puts("FEHLER: gesperrte Datei (Windows)"); return 1; }
+#endif
     puts("OK – Spielstand-Test bestanden");
     return 0;
 }

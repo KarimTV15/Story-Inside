@@ -1066,6 +1066,13 @@ static void vblank(CPU *c) {
         render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
         render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
         frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
+        {   /* BISR 0.2.9: save file status in the window (errors stay until a write succeeds) */
+            static unsigned seen_serial;
+            const char *msg;
+            unsigned serial;
+            int err = arm7_save_status(&msg, &serial);
+            if (serial != seen_serial) { seen_serial = serial; frontend_notice(msg, err); }
+        }
         frontend_present(top, bottom);
         if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
         {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
@@ -1657,10 +1664,17 @@ int main(int argc, char **argv) {
     hostprof_start();   /* Fehlersuche: BIS_HOSTPROF=datei (Rechenzeit auf dem PC) */
     sched_run(&cpu, BOOT_THREAD_KEY, boot_entry, NULL);
     hostprof_stop();
-    arm7_flush_save();   /* Spielstand sichern (nur mit --save) */
+    /* Spielstand sichern (nur mit --save). BISR 0.2.9: with retries; if it still fails, the
+     * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
+    int save_ok = arm7_flush_save_final();
+    if (!save_ok) {
+        const char *msg = "";
+        arm7_save_status(&msg, NULL);
+        fprintf(stderr, "BISR: YOUR LAST SAVE COULD NOT BE WRITTEN: %s\n", msg);
+    }
 #ifdef PLATFORM_SDL
     /* BISR: Soft-Reset im Spiel = Programm mit denselben Argumenten neu starten */
-    if (reset_requested && !getenv("BIS_NO_RESTART")) {
+    if (reset_requested && save_ok && !getenv("BIS_NO_RESTART")) {   /* BISR 0.2.9: not after a failed save */
         printf("Soft-Reset: Neustart\n");
         frontend_shutdown();
         /* BISR.exe restarts the game itself (it waits for this process): exit code 75 */
@@ -1680,5 +1694,5 @@ int main(int argc, char **argv) {
     else frontend_shutdown();   /* BISR 0.2.7: close the sound device, controllers and window properly */
     printf("BISR: normal exit\n");
 #endif
-    return 0;
+    return save_ok ? 0 : 5;
 }

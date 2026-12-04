@@ -2,7 +2,36 @@
 
 ## [Unreleased]
 
-### Added / fixed (develop) - 0.2.7-preview "robustness and test harness" (untested in game)
+### Added / fixed (develop) - 0.2.9-preview "saving, sprites, sound" (untested in game)
+
+Saving (owner's report with the real ROM: "saving does not work"):
+- `port/recomp/runtime/arm7_hle.c` (BISR): card/save replacement checked command by command
+  against the game's own save code (CC0 decomp `backup.c`, `saveIO.c`) and its NitroSDK
+  version: 64-kbit EEPROM, IDENTIFY + 1-byte read, PROGRAM + VERIFY in 256-byte steps. The
+  numbering and buffer layout were right; no wrong command was found. Changed to behave like
+  the real ARM7: commands the memory does not support answer `CARD_RESULT_UNSUPPORTED` (were
+  silently "successful"), addresses past the end wrap around like on the chip (were ignored),
+  READ_STATUS / WRITE_STATUS / ERASE are handled.
+- Each save file write is read back and compared; a failed write is retried every 30 frames
+  (it was retried every frame after the first failure), at exit for up to ~3 s. If it still
+  fails the game exits with code 5 and does not soft-reset.
+- `bisr_io.c` (BISR): reasons for failures (Windows error text, errno); on Windows a save
+  held open by another program (virus scanner, indexer, sync tool) is retried instead of
+  failing at once.
+- `[save]` log lines in `logs/game.log`: file path, loaded size, the game's memory type, what
+  the game changed, every file write with its check, every error. `BIS_SAVELOG=1` also logs
+  each card command.
+- Save errors are shown in the game window (red line at the bottom, stays until a write
+  succeeds); "Save file written" is shown briefly after the first write.
+- BISR.exe: after the game ends it says whether the save file was written in that session
+  (no longer always "Your progress is saved"), explains exit code 5, copies the session's
+  `[save]` lines into its log; Home shows "Save file found" / "Save file size unexpected".
+- Tests: the game's save sequence replayed with synthetic data (format, two in-game saves,
+  close before the timed write, reload in a new process, checksums), a blocked save folder
+  (error reported, data kept, written after the fix), Windows file locked by another program,
+  wrap-around, unsupported erase, the window notice.
+
+ "robustness and test harness" (untested in game)
 - **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
   test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:
   - sample data was read past the end of main memory when a wave's length reached beyond
