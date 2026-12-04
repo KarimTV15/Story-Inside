@@ -49,8 +49,33 @@ tools\\manifest.txt for versions, sources and SHA-256 of every file): dsd, Ninja
 Problems? Click Log, then "Open logs folder", and attach build-*.log or game.log to your
 report. The logs contain file paths and hashes but no game data.
 
-Mario & Luigi: Bowser's Inside Story is a trademark of Nintendo. BISR is not affiliated with
-or endorsed by Nintendo.
+BISR is an independent, unofficial software project. It is not affiliated with, endorsed
+by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks and
+copyrighted works remain the property of their respective owners. Do not share the game you
+build or your ROM: they contain Nintendo's copyrighted work. Details: licenses\\LEGAL.md.
+
+Files: CHANGELOG.txt (changes), VERSION.txt, SHA256SUMS.txt (hash of every file in this
+package), SOURCES.txt (where to get the source code of BISR and of the bundled tools).
+"""
+
+SOURCES = """Source code for BISR {version} and the programs bundled in this package
+=========================================================================
+
+BISR (GPL-3.0-only): https://github.com/KarimTV15/Story-Inside  (commit {commit})
+  based on bis-recomp (GPL-3.0-only): https://github.com/DenisTRW/bis-recomp
+
+Bundled programs, unchanged, as downloaded from these official locations (versions and
+SHA-256 of the downloads: scripts/windows_tools.json in the BISR source):
+
+{tools}
+
+w64devkit contains GPL-3.0 programs (GCC, binutils, GNU make and others). Their complete
+corresponding source code is the source archives named by the w64devkit {w64ver} build
+recipe (https://github.com/skeeto/w64devkit/tree/v{w64ver}), downloadable from the GNU
+project (https://ftp.gnu.org/gnu/) and the mingw-w64 project
+(https://sourceforge.net/projects/mingw-w64/files/).
+If one of these locations stops working, please report it at
+https://github.com/KarimTV15/Story-Inside/issues.
 """
 
 
@@ -59,13 +84,40 @@ def tracked(prefix):
     return [ROOT / f for f in out.splitlines() if f]
 
 
+def git_commit():
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def generated_texts(version):
+    """README.txt, VERSION.txt, CHANGELOG.txt and SOURCES.txt (CRLF line endings)."""
+    import json
+    tools = json.loads((ROOT / "scripts" / "windows_tools.json").read_text(encoding="utf-8"))["tools"]
+    w64 = next((t["version"] for t in tools if t["name"].startswith("w64devkit")), "?")
+    lines = "\n".join(f"  {t['name']} {t['version']} ({t['license']})\n    {t['url']}" for t in tools)
+    commit = git_commit()
+    texts = {
+        "README.txt": README.format(version=version),
+        "VERSION.txt": f"BISR {version}\ncommit {commit}\n",
+        "CHANGELOG.txt": (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"),
+        "SOURCES.txt": SOURCES.format(version=version, commit=commit, tools=lines, w64ver=w64),
+    }
+    return {k: v.replace("\r\n", "\n").replace("\n", "\r\n") for k, v in texts.items()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--launcher", required=True)
     ap.add_argument("--tools", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--version", default="0.2.0-preview")
+    ap.add_argument("--version", default=None, help="default: kVersion from include/bisr/launcher/core.h")
     a = ap.parse_args()
+    if not a.version:
+        m = re.search(r'kVersion\s*=\s*"([^"]+)"', (ROOT / "include/bisr/launcher/core.h").read_text(encoding="utf-8"))
+        a.version = m.group(1) if m else "unknown"
 
     files = {}   # archive path -> source
     files["BISR.exe"] = Path(a.launcher)
@@ -82,6 +134,8 @@ def main():
     files["licenses/BISR-LICENSE.txt"] = ROOT / "LICENSE"
     files["licenses/THIRD_PARTY_NOTICES.md"] = ROOT / "THIRD_PARTY_NOTICES.md"
     files["licenses/bis-recomp-THIRD_PARTY_NOTICES.md"] = PORT / "THIRD_PARTY_NOTICES.md"
+    files["licenses/LEGAL.md"] = ROOT / "docs" / "LEGAL.md"
+    files["licenses/CODE_PROVENANCE.md"] = ROOT / "docs" / "CODE_PROVENANCE.md"
     tools_root = Path(a.tools)
     for f in (tools_root / "tools").rglob("*"):
         if f.is_file():
@@ -99,8 +153,16 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     zpath = out / "BISR-Windows-x64.zip"
     top = "BISR-Windows-x64/"
+    texts = generated_texts(a.version)
+    sums = []
+    for arc, src in sorted(files.items()):
+        sums.append(f"{hashlib.sha256(src.read_bytes()).hexdigest()}  {arc}")
+    for arc, text in sorted(texts.items()):
+        sums.append(f"{hashlib.sha256(text.encode()).hexdigest()}  {arc}")
+    texts["SHA256SUMS.txt"] = "\r\n".join(sorted(sums, key=lambda l: l[66:])) + "\r\n"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        z.writestr(top + "README.txt", README.format(version=a.version).replace("\n", "\r\n"))
+        for arc, text in sorted(texts.items()):
+            z.writestr(top + arc, text)
         for arc, src in sorted(files.items()):
             z.write(src, top + arc)
     h = hashlib.sha256(zpath.read_bytes()).hexdigest()
