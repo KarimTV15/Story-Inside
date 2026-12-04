@@ -61,9 +61,26 @@ static int db_of(int x) {   /* Lautstärke 0..127 -> 0,1 dB (quadratisch wie das
     if (x <= 0) return DB_MIN;
     if (x >= 127) return 0;
     int d = (int)lround(400.0 * log10(x / 127.0));
-    return d < DB_MIN ? DB_MIN : d;
+    /* BISR 0.2.7: a volume of 1 is quiet but not silent (-72.2 dB, as in the independent
+     * SSEQPlayer/FeOS Sound System driver); only 0 mutes. */
+    return d <= DB_MIN ? DB_MIN + 1 : d;
 }
-static double gain_of_db(int db) { return db <= DB_MIN ? 0.0 : pow(10.0, db / 200.0); }
+/* BISR 0.2.7: the DS channel has a 7-bit volume (n/128) and a divider (1, 2, 4 or 16); the
+ * driver picks the largest divider whose 7-bit volume still fits. Reproducing those steps
+ * changes the level by at most ~0.12 dB above -24 dB, but makes very quiet notes as coarse
+ * as on the hardware (one step = up to ~6 dB near -72 dB). Derived from the formula, not a
+ * copied table; checked offline against the independent SSEQPlayer table (719 of 724
+ * entries equal, the rest one step apart). */
+static double gain_of_db(int db) {
+    if (db <= DB_MIN) return 0.0;
+    double g = pow(10.0, db / 200.0);
+    static const int divs[] = { 16, 4, 2, 1 };
+    for (int i = 0; i < 4; i++) {
+        long v = lround(128.0 * g * divs[i]);
+        if (v <= 127 || divs[i] == 1) return (double)(v > 127 ? 127 : v) / 128.0 / divs[i];
+    }
+    return g;
+}
 
 /* ---------------------------------------------------------------- Kanäle */
 
@@ -442,7 +459,11 @@ static void chan_params(Chan *c, int lfo, int sweep) {
     c->last_pan = pan;   /* BISR 0.2.7 */
     c->gain_l = g * (127 - pan) / 127.0;
     c->gain_r = g * pan / 127.0;
-    int pitch = (c->key - c->base_key) * 64 + (t->bend * t->bend_range * 64) / 128 + t->ext_pitch
+    /* BISR 0.2.7: pitch bend rounds down like the driver's arithmetic shift (bend*range >> 1),
+     * so a negative bend with an odd product is half a step lower than C's truncation gave */
+    int bend_prod = t->bend * t->bend_range;
+    int bend = bend_prod >= 0 ? bend_prod / 2 : -((-bend_prod + 1) / 2);
+    int pitch = (c->key - c->base_key) * 64 + bend + t->ext_pitch
                 + sweep + (t->mod_type == 0 ? lfo : 0);
     double per = c->base_period * pow(2.0, -pitch / 768.0);
     set_period(c, per < 16 ? 16 : per > 65535 ? 65535 : (uint32_t)per);

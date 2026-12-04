@@ -81,11 +81,28 @@ behaviour was used; no code was copied. Result:
 | Envelope (attack multiply, decay/release subtract, end at −92544) | matched | unchanged |
 | Master volume (command 23) | ignored | applied (the game lowers it in overlays 081, 101, 131: microphone scenes) |
 
+### 0.2.7: second comparison (volume, pitch, PSG, noise)
+
+0.2.7 compared the remaining arithmetic with SSEQPlayer and, for the hardware side, with
+DeSmuME's `SPU.cpp` (GPL, read only; nothing copied). Results:
+
+| Item | Reference | BISR before | BISR 0.2.7 |
+|---|---|---|---|
+| Volume 0..127 → 0.1 dB (velocity, track, expression, player) | 400·log10(x/127); 1 → −72.2 dB, 0 → silent | same for 2..127; 1 was **silent** (−72.3 dB) | 1 → −72.2 dB (quiet, audible) |
+| Pitch bend | (bend·range) >> 1, rounds down | rounded towards zero (negative bends up to 1/64 semitone sharp) | rounds down |
+| 7-bit channel volume and divider (÷1/2/4/16) | hardware steps | exact gain | hardware steps from the formula "largest divider whose 7-bit value fits"; equal to SSEQPlayer's table in 719 of 724 entries, the other 5 one step apart (table compared offline, not copied). Above −24 dB the level changes ≤ 0.12 dB |
+| Pan | trackPan + extPan + instrument pan + modulation, 0..127 | same | unchanged |
+| PSG duty | DeSmuME: high for steps 0..duty of 8, duty 7 = always high. SSEQPlayer: high at the *end* of the cycle, duty 7 = always low | as DeSmuME | unchanged: the two sources disagree; DeSmuME (hardware emulator, agrees with GBATEK "high = (n+1)/8") was followed. The phase difference is inaudible; duty 7 would be a silent DC offset either way |
+| Noise | LFSR start 0x7FFF, feedback ^0x6000 (both sources) | same | unchanged |
+| Envelope attack | SSEQPlayer repeats the multiply in one update until the 7-bit level changes | one multiply per update | **not changed, not verified**: only matters for very slow attacks near silence |
+| Random (0xA0/0xB6) | value % range | multiply-shift | not changed: same range, different sequence; the DS generator is not documented |
+
 Still **not verified** (sources could not be read from this environment, or behaviour is
-not documented): how loud the DS mixer is relative to one channel (BISR halves the sum of
-16 channels before clipping, as upstream did); the hardware's 7-bit volume steps (BISR uses
-the exact gain); a detail of the attack curve near full volume. None of this was compared
-with a real DS.
+not documented): how loud the DS mixer is relative to one channel. BISR halves the sum of
+16 channels before clipping, as upstream did; DeSmuME sums them without halving and clips
+at 16 bits, which is 6 dB louder and clips sooner. BISR keeps the halved level until it
+can be compared in game (the volume setting covers the difference). Also the attack curve
+detail above. None of this was compared with a real DS.
 
 ## Crackling and clicks
 
@@ -139,7 +156,8 @@ and timed); portamento off; pitch sweep; 0xE3 switching portamento on and 0xCE s
 off; tremolo never louder than the plain note; master volume; LFO restart on tied notes;
 interpolation on a looped PCM16 channel; clip counter; 10 minutes of a looping sequence
 (exact sample count, no clipping); silence and free channels after stopping; the sample
-queue (exact hand-out, overflow). The six checks for the 0.2.6 fixes fail on the 0.2.5
+queue (exact hand-out, overflow); 0.2.7: velocity 1 audible and on the same hardware step
+as velocity 3, velocity 0 silent; pitch bend rounding (each fails on the 0.2.6 code). The six checks for the 0.2.6 fixes fail on the 0.2.5
 `sound.c`. All tests also run under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 The fade-in after a gap and the F8 sound line are not covered by an automated test (they

@@ -17,6 +17,12 @@
   - notes of a stopped sequence took over the volume, pan and mute of whatever new
     sequence reused their track slot (e.g. were cut off). They now keep fading with their
     own values, as in SSEQPlayer.
+- **Sound accuracy** (`sound.c`), second comparison with SSEQPlayer and DeSmuME
+  (`docs/AUDIO.md`): volume 1 is now very quiet instead of silent; pitch bend rounds
+  down like the driver (negative bends were up to 1/64 semitone sharp); channel volume
+  uses the DS hardware's 7-bit steps and divider (≤ 0.12 dB difference above -24 dB,
+  coarser like the DS for very quiet notes). Three new synthetic checks fail on the
+  0.2.6 code.
 - **Saves**: if the save file has the wrong size and a complete temporary file from an
   interrupted later save exists, the complete one is used (a short save without one is
   still loaded and reported in game.log). New crash test: a process saving in a loop is

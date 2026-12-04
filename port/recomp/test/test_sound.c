@@ -429,6 +429,61 @@ static void test_release_after_track_reuse(void) {
     w8(BANK + 0x48, 127);
 }
 
+/* BISR 0.2.7: velocity 1 is very quiet but not silent; velocity 0 is silent */
+static void wait_for_silence(void) {   /* earlier tests can leave notes in a slow release */
+    stop_player0();
+    int16_t tmp[4096 * 2];
+    for (int f = 0, loud = 1; f < 1200 && loud; f++) {
+        sound_vblank();
+        loud = 0;
+        int k;
+        while ((k = sound_take_samples(tmp, 4096)) > 0)
+            for (int i = 0; i < k * 2; i++) if (tmp[i]) loud = 1;
+    }
+}
+
+static void test_lowest_velocity(void) {
+    wait_for_silence();
+    const uint8_t quiet[] = { 60, 1, 0x81, 0x40, 0xff }, mute[] = { 60, 0, 0x81, 0x40, 0xff };
+    int n;
+    int16_t *s = play(quiet, sizeof quiet, 30, &n);
+    double q = peak(s, 3000, 15000);
+    free(s);
+    wait_for_silence();
+    s = play(mute, sizeof mute, 30, &n);
+    double m = peak(s, 3000, 15000);
+    free(s);
+    stop_player0();
+    printf("velocity 1 peak %.0f, velocity 0 peak %.0f\n", q, m);
+    CHECK(q > 0 && q < 64);
+    CHECK(m == 0);
+    /* velocity 3 (-65 dB) uses the same 7-bit hardware step as velocity 1 (-72 dB) */
+    const uint8_t three[] = { 60, 3, 0x81, 0x40, 0xff };
+    wait_for_silence();
+    s = play(three, sizeof three, 30, &n);
+    double t3 = peak(s, 3000, 15000);
+    free(s);
+    wait_for_silence();
+    CHECK(t3 == q);
+}
+
+/* BISR 0.2.7: pitch bend rounds down (bend*range >> 1): -127 with range 1 = -64/64 semitone */
+static void test_pitch_bend_rounding(void) {
+    wait_for_silence();
+    const uint8_t seq[] = { 0xc5, 1, 0xc4, 0x81, 60, 127, 0x81, 0x40, 0xff };   /* bend -127 */
+    int n;
+    int16_t *s = play(seq, sizeof seq, 60, &n);
+    int first = -1, last = -1, count = 0;
+    for (int i = 3001; i < 30000; i++)
+        if (s[i - 1] <= 0 && s[i] > 0) { if (first < 0) first = i; else count++; last = i; }
+    double per = count ? (double)(last - first) / count : 0;
+    double want = C4_PERIOD * pow(2.0, 64.0 / 768.0), old = C4_PERIOD * pow(2.0, 63.0 / 768.0);
+    printf("pitch bend -127/range 1: period %.4f samples (expected %.4f, truncating %.4f)\n", per, want, old);
+    CHECK(fabs(per - want) < fabs(per - old));
+    free(s);
+    stop_player0();
+}
+
 static void test_queue(void) {
     /* every sample is handed out once; a small max returns exactly max */
     const uint8_t seq[] = { 60, 127, 0x81, 0x40, 0xff };
@@ -466,8 +521,10 @@ int main(void) {
     test_tie_restarts_lfo();
     test_long_run_and_stop();
     test_release_after_track_reuse();
+    test_lowest_velocity();
+    test_pitch_bend_rounding();
     test_queue();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, queue");
+    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, lowest velocity, pitch bend rounding, queue");
     return 0;
 }
