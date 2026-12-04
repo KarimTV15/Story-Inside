@@ -254,6 +254,151 @@ static void test_clip_counter(void) {
     CHECK(sound_take_clip_count() == 0);
 }
 
+
+/* BISR 0.2.6: plays `seq` and returns both channels interleaved (L, R) */
+static int16_t *play_lr(const uint8_t *seq, size_t len, int frames, int *count) {
+    memset(&mem[SEQ - 0x02000000u], 0xff, 256);
+    memcpy(&mem[SEQ - 0x02000000u], seq, len);
+    w32(CMDL + 0, 0); w32(CMDL + 4, 0); w32(CMDL + 8, 0); w32(CMDL + 12, SEQ); w32(CMDL + 16, 0); w32(CMDL + 20, BANK);
+    int16_t tmp[4096 * 2];
+    while (sound_take_samples(tmp, 4096) > 0) {}
+    sound_command_list(CMDL);
+    int16_t *out = malloc((size_t)frames * 600 * 2 * sizeof *out);
+    int n = 0, k;
+    for (int f = 0; f < frames; f++) {
+        sound_vblank();
+        while ((k = sound_take_samples(tmp, 4096)) > 0)
+            for (int i = 0; i < k && n < frames * 600; i++) { out[n * 2] = tmp[i * 2]; out[n * 2 + 1] = tmp[i * 2 + 1]; n++; }
+    }
+    *count = n;
+    return out;
+}
+
+static void stop_player0(void) {
+    w32(CMDL + 0, 0); w32(CMDL + 4, 1); w32(CMDL + 8, 0);   /* STOP_SEQ player 0 */
+    sound_command_list(CMDL);
+    int16_t tmp[4096 * 2];
+    for (int f = 0; f < 4; f++) { sound_vblank(); while (sound_take_samples(tmp, 4096) > 0) {} }
+}
+
+static void test_pan_lfo(void) {
+    /* type 2 = pan, depth 127, range 1: the reference player scales pan like pitch (>>8), so
+     * the note swings about 63 steps to each side. 0.2.5 used >>14 (a 1-step swing). */
+    const uint8_t seq[] = { 0xcc, 2, 0xca, 127, 60, 127, 0x81, 0x40, 0xff };
+    int n;
+    int16_t *s = play_lr(seq, sizeof seq, 60, &n);
+    double most_left = 1, most_right = 1;
+    for (int a = 3000; a + 512 <= 24000; a += 256) {
+        int l = 0, r = 0;
+        for (int i = a; i < a + 512; i++) { if (abs(s[i * 2]) > l) l = abs(s[i * 2]); if (abs(s[i * 2 + 1]) > r) r = abs(s[i * 2 + 1]); }
+        double q = (l + 1.0) / (r + 1.0);
+        if (q > most_left) most_left = q;
+        if (1.0 / q > most_right) most_right = 1.0 / q;
+    }
+    CHECK(most_left > 4.0 && most_right > 4.0);
+    free(s);
+    stop_player0();
+}
+
+static void test_sweep_sets_portamento(void) {
+    /* 0xE3 turns portamento on (reference player): with sweep 0, the second note still glides
+     * from the previous key (C3 -> C4, time 0 = over the note) */
+    const uint8_t seq[] = { 0xe3, 0, 0, 48, 127, 0x30, 60, 127, 0x60, 0xff };
+    int n;
+    int16_t *s = play(seq, sizeof seq, 100, &n);
+    /* note 2 starts after 48 ticks = 96 driver frames ~ 0.5 s ~ 16360 samples */
+    double start = period_at(s, 17000, 20000), end = period_at(s, 45000, 48000);
+    CHECK(start > C4_PERIOD * 1.5);
+    CHECK(end < C4_PERIOD * 1.1);
+    free(s);
+    stop_player0();
+    /* and 0xCE 0 after 0xE3 switches the sweep off: the note starts on its key */
+    const uint8_t off[] = { 0xe3, 0x00, 0xfd, 0xce, 0, 60, 127, 0x60, 0xff };
+    s = play(off, sizeof off, 40, &n);
+    CHECK(fabs(period_at(s, 1500, 5500) - C4_PERIOD) < 2.0);
+    free(s);
+    stop_player0();
+}
+
+static void test_tremolo_never_louder(void) {
+    /* the driver clamps the summed volume at full: tremolo can only make a full note quieter */
+    const uint8_t plain[] = { 60, 127, 0x81, 0x40, 0xff };
+    const uint8_t trem[] = { 0xcc, 1, 0xca, 127, 60, 127, 0x81, 0x40, 0xff };
+    int n;
+    int16_t *s = play(plain, sizeof plain, 60, &n);
+    double full = peak(s, 3000, 24000);
+    free(s); stop_player0();
+    s = play(trem, sizeof trem, 60, &n);
+    CHECK(peak(s, 3000, 24000) <= full + 2);
+    free(s); stop_player0();
+}
+
+static void test_master_volume(void) {
+    const uint8_t seq[] = { 60, 127, 0x81, 0x40, 0xff };
+    int n;
+    int16_t *s = play(seq, sizeof seq, 30, &n);
+    double full = peak(s, 3000, 15000);
+    free(s); stop_player0();
+    w32(CMDL + 0, 0); w32(CMDL + 4, 23); w32(CMDL + 8, 64);   /* MASTER_VOLUME 64 */
+    sound_command_list(CMDL);
+    s = play(seq, sizeof seq, 30, &n);
+    double half = peak(s, 3000, 15000);
+    CHECK(fabs(half / full - 64.0 / 127.0) < 0.02);
+    free(s); stop_player0();
+    w32(CMDL + 0, 0); w32(CMDL + 4, 23); w32(CMDL + 8, 127);
+    sound_command_list(CMDL);
+}
+
+static void test_tie_restarts_lfo(void) {
+    /* tie mode; vibrato after a delay of 80 driver frames. Note 1 lasts 48 ticks (96 frames), so
+     * its vibrato has started when the tied note 2 begins; the tied note restarts the LFO and its
+     * delay (reference player), so note 2 is steady for its first 80 frames. */
+    const uint8_t seq[] = { 0xc8, 1, 0xe0, 80, 0, 0xca, 127, 60, 127, 0x30, 60, 127, 0x60, 0xff };
+    int n;
+    int16_t *s = play(seq, sizeof seq, 100, &n);
+    double lo, hi;
+    period_range(s, 14500, 16300, 512, &lo, &hi);   /* end of note 1: vibrato running */
+    CHECK(hi / lo > 1.02);
+    period_range(s, 17000, 29000, 1024, &lo, &hi);  /* start of note 2: steady */
+    CHECK(hi / lo < 1.02);
+    free(s);
+    stop_player0();
+}
+
+static void test_long_run_and_stop(void) {
+    /* 10 minutes of a looping sequence: the number of samples matches the DS clock exactly
+     * (no drift: 32728 Hz from 33.513982 MHz, 560190 cycles per frame), nothing clips, and after
+     * STOP_SEQ the output is silent and every channel is free. */
+    const uint8_t seq[] = { 0xca, 60, 0xcb, 30, 60, 100, 0x30, 64, 100, 0x30, 0x94, 0, 0, 0 };   /* ...jump to start */
+    memset(&mem[SEQ - 0x02000000u], 0xff, 256);
+    memcpy(&mem[SEQ - 0x02000000u], seq, sizeof seq);
+    w32(CMDL + 0, 0); w32(CMDL + 4, 0); w32(CMDL + 8, 0); w32(CMDL + 12, SEQ); w32(CMDL + 16, 0); w32(CMDL + 20, BANK);
+    int16_t tmp[4096 * 2];
+    while (sound_take_samples(tmp, 4096) > 0) {}
+    sound_take_clip_count();
+    sound_command_list(CMDL);
+    const int frames = 36000;
+    long long got = 0; int k, maxabs = 0;
+    for (int f = 0; f < frames; f++) {
+        sound_vblank();
+        while ((k = sound_take_samples(tmp, 4096)) > 0) {
+            got += k;
+            for (int i = 0; i < k * 2; i++) if (abs(tmp[i]) > maxabs) maxabs = abs(tmp[i]);
+        }
+    }
+    double expect = (double)frames * 560190.0 * 32728.0 / 33513982.0;
+    CHECK(fabs((double)got - expect) <= 2.0);
+    CHECK(maxabs > 1000);
+    CHECK(sound_take_clip_count() == 0);
+    w32(CMDL + 0, 0); w32(CMDL + 4, 1); w32(CMDL + 8, 0);
+    sound_command_list(CMDL);
+    sound_vblank(); while (sound_take_samples(tmp, 4096) > 0) {}
+    sound_vblank();
+    int silent = 1;
+    while ((k = sound_take_samples(tmp, 4096)) > 0) for (int i = 0; i < k * 2; i++) if (tmp[i]) silent = 0;
+    CHECK(silent);
+}
+
 static void test_queue(void) {
     /* every sample is handed out once; a small max returns exactly max */
     const uint8_t seq[] = { 60, 127, 0x81, 0x40, 0xff };
@@ -284,8 +429,14 @@ int main(void) {
     test_sweep();
     test_interpolation();
     test_clip_counter();
+    test_pan_lfo();
+    test_sweep_sets_portamento();
+    test_tremolo_never_louder();
+    test_master_volume();
+    test_tie_restarts_lfo();
+    test_long_run_and_stop();
     test_queue();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, portamento, sweep, queue");
+    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, queue");
     return 0;
 }
