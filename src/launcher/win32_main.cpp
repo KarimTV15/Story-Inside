@@ -1082,10 +1082,10 @@ LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         on_devkit_done(reinterpret_cast<std::string*>(lp));
         return 0;
     case WM_APP_STATUS: {      // BISR 0.2.6
-        auto* m = reinterpret_cast<std::string*>(lp);
-        log_line(*m);
-        set_status(*m);
-        delete m;
+        auto* text = reinterpret_cast<std::string*>(lp);
+        log_line(*text);
+        set_status(*text);
+        delete text;
         return 0;
     }
     case WM_APP_GAME_DONE:
