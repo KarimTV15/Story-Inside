@@ -225,15 +225,29 @@ SetupEvent parse_setup_line(std::string_view line) {
 const std::vector<Setting>& settings_schema() {
     static const std::vector<Setting> s{
         {"scale", "Window size", "Initial size; reduced automatically if it does not fit the screen.",
-         {{"2", "2x"}, {"1", "1x"}, {"3", "3x"}, {"4", "4x"}}},
-        {"fullscreen", "Start in fullscreen", "F11 switches while playing.", {{"0", "Off"}, {"1", "On"}}},
-        {"layout", "Screens", "Arrangement of the two DS screens.",
-         {{"vertical", "Vertical (DS)"}, {"horizontal", "Side by side"}, {"top", "Top screen only"},
-          {"bottom", "Bottom screen only"}}},
-        {"swap", "Swap screens", "F10 swaps while playing.", {{"0", "Off"}, {"1", "On"}}},
+         {{"2", "2x"}, {"1", "1x"}, {"3", "3x"}, {"4", "4x"}}, "Display"},
+        {"fullscreen", "Start in fullscreen", "F11 switches while playing.", {{"0", "Off"}, {"1", "On"}}, "Display"},
+        // BISR 0.2.4: Immersive 16:9 is the default for new installs (existing settings.ini keep theirs)
+        {"layout", "Screens", "Immersive: main screen large in 16:9, the other one as an overlay when needed.",
+         {{"immersive", "Immersive 16:9"}, {"vertical", "Original DS"}, {"horizontal", "Side by side"},
+          {"overlay", "Main + overlay"}, {"top", "Main screen only"}, {"bottom", "Bottom screen only"}},
+         "Display"},
+        {"overlay", "Second screen overlay", "Immersive: Auto shows it while you use the touch screen. F9 toggles.",
+         {{"auto", "Auto"}, {"always", "Always"}, {"never", "Never"}}, "Display"},
+        {"overlay_pos", "Overlay position", "Corner of the second screen in the 16:9 layouts.",
+         {{"bottom-right", "Bottom right"}, {"bottom-left", "Bottom left"}, {"top-right", "Top right"},
+          {"top-left", "Top left"}}, "Display"},
+        {"overlay_size", "Overlay size", "Height of the second screen as a share of the window height.",
+         {{"30", "30 %"}, {"20", "20 %"}, {"25", "25 %"}, {"35", "35 %"}, {"40", "40 %"}, {"50", "50 %"}}, "Display"},
+        {"overlay_opacity", "Overlay opacity", "Lower values let the main screen show through.",
+         {{"90", "90 %"}, {"100", "100 %"}, {"75", "75 %"}, {"60", "60 %"}, {"40", "40 %"}}, "Display"},
+        {"backdrop", "Side backdrop", "Immersive: blurred, darkened copy of the main screen instead of black bars.",
+         {{"1", "On"}, {"0", "Off (black)"}}, "Display"},
+        {"swap", "Swap screens", "F10 swaps while playing.", {{"0", "Off"}, {"1", "On"}}, "Display"},
         {"integer", "Integer scaling", "Whole-number scaling only (sharpest, may leave borders).",
-         {{"0", "Off"}, {"1", "On"}}},
-        {"filter", "Pixel filter", "Sharp keeps the original pixels.", {{"sharp", "Sharp"}, {"smooth", "Smooth"}}},
+         {{"0", "Off"}, {"1", "On"}}, "Display"},
+        {"filter", "Pixel filter", "Sharp keeps the original pixels.", {{"sharp", "Sharp"}, {"smooth", "Smooth"}},
+         "Display"},
         {"volume", "Volume", "Sound volume.",
          {{"100", "100 %"}, {"80", "80 %"}, {"60", "60 %"}, {"40", "40 %"}, {"20", "20 %"}, {"0", "Muted"}}},
         {"text_speed", "Text speed", "Dialogue only; the game itself keeps its speed.",
@@ -242,20 +256,36 @@ const std::vector<Setting>& settings_schema() {
         {"ff_mode", "Fast forward key", "Hold Tab, or press Tab to switch on and off.",
          {{"hold", "Hold"}, {"toggle", "Toggle"}}},
         {"pad_layout", "Controller buttons", "Position: like the DS (Xbox B = DS A). Label: by printed name.",
-         {{"position", "By position"}, {"label", "By label"}}},
+         {{"position", "By position"}, {"label", "By label"}}, "Touchscreen / Accessibility"},
+        {"stylus_speed", "Stylus speed", "Controller stylus cursor speed (R3 switches stylus mode).",
+         {{"4", "Normal"}, {"2", "Slow"}, {"3", "Medium"}, {"6", "Fast"}, {"8", "Very fast"}},
+         "Touchscreen / Accessibility"},
+        {"stylus_precise", "Stylus precision", "Fine: small stick movements move the cursor slowly.",
+         {{"1", "Fine"}, {"0", "Linear"}}, "Touchscreen / Accessibility"},
+        {"touch_assist", "Touch assists", "Stylus mode: X taps rapidly, Y draws circles at the cursor.",
+         {{"1", "On"}, {"0", "Off"}}, "Touchscreen / Accessibility"},
+        {"cursor", "Stylus cursor", "Auto: shown in stylus mode and for 2 s after it moved.",
+         {{"auto", "Auto"}, {"always", "Always"}, {"never", "Never"}}, "Touchscreen / Accessibility"},
+        {"hints", "On-screen hints", "Short control hints in stylus mode and when the game wants the microphone.",
+         {{"1", "On"}, {"0", "Off"}}, "Touchscreen / Accessibility"},
         {"language", "Language", "Game language (European version). Takes effect when the game starts.",
          {{"english", "English"}, {"french", "Fran\xC3\xA7" "ais"}, {"german", "Deutsch"}, {"italian", "Italiano"},
           {"spanish", "Espa\xC3\xB1" "ol"}}},
         {"vsync", "VSync", "Sync the picture to the monitor (no tearing). Off: paced by the sound.",
          {{"0", "Off"}, {"1", "On"}}},
-        {"show_fps", "Show FPS", "Frame rate in the window title. The game runs at the DS rate (59.8 fps); "
-                                 "Tab (fast forward) runs it faster.",
+        {"show_fps", "Show FPS", "Game rate, drawn frames, frame time, sound underruns (F8). The game "
+                                 "always runs at the DS rate (59.8 Hz).",
          {{"1", "On"}, {"0", "Off"}}},
         {"audio_buffer", "Sound buffer", "Larger = fewer crackles on a slow PC, slightly more sound delay.",
          {{"8", "Normal (135 ms)"}, {"5", "Small (85 ms)"}, {"12", "Large (200 ms)"}, {"16", "Very large (270 ms)"}}},
         {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
          {{"2048", "On"}, {"0", "Off"}}},
     };
+    return s;
+}
+
+const std::vector<std::string_view>& settings_sections() {
+    static const std::vector<std::string_view> s{"General", "Display", "Touchscreen / Accessibility"};
     return s;
 }
 
@@ -317,6 +347,16 @@ std::vector<std::string> Settings::game_args() const {
     a.push_back(get("language"));
     a.emplace_back("--audio-buffer");
     a.push_back(get("audio_buffer"));
+    // BISR 0.2.4: display and touchscreen options
+    for (const char* k : {"overlay", "overlay_pos", "overlay_size", "overlay_opacity", "backdrop", "stylus_speed",
+                          "stylus_precise", "touch_assist", "cursor", "hints"}) {
+        std::string opt = std::string("--") + k;
+        for (auto& ch : opt) {
+            if (ch == '_') ch = '-';
+        }
+        a.push_back(std::move(opt));
+        a.push_back(get(k));
+    }
     if (get("vsync") == "1") a.emplace_back("--vsync");
     if (get("show_fps") == "0") a.emplace_back("--hide-fps");
     if (get("swap") == "1") a.emplace_back("--swap-screens");

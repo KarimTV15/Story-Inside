@@ -154,6 +154,40 @@ TEST_CASE("launcher: settings round trip and game arguments") {
     CHECK(pa[3] == "--save");
 }
 
+TEST_CASE("launcher: 0.2.4 display and touchscreen settings") {
+    Settings s;
+    CHECK(s.get("layout") == "immersive");      // default for new installs
+    CHECK(s.get("overlay") == "auto");
+    CHECK(s.get("touch_assist") == "1");
+    // an existing settings.ini keeps the layout it had
+    CHECK(Settings::from_ini("layout=vertical\n").get("layout") == "vertical");
+    s.set("overlay_pos", "top-left");
+    s.set("overlay_size", "40");
+    s.set("stylus_speed", "8");
+    s.set("cursor", "never");
+    s.set("cursor", "sometimes");               // not a choice: ignored
+    auto a = s.game_args();
+    auto val = [&](const char* opt) {
+        auto it = std::find(a.begin(), a.end(), std::string(opt));
+        return it == a.end() || it + 1 == a.end() ? std::string("<missing>") : *(it + 1);
+    };
+    CHECK(val("--layout") == "immersive");
+    CHECK(val("--overlay") == "auto");
+    CHECK(val("--overlay-pos") == "top-left");
+    CHECK(val("--overlay-size") == "40");
+    CHECK(val("--overlay-opacity") == "90");
+    CHECK(val("--backdrop") == "1");
+    CHECK(val("--stylus-speed") == "8");
+    CHECK(val("--stylus-precise") == "1");
+    CHECK(val("--touch-assist") == "1");
+    CHECK(val("--cursor") == "never");
+    CHECK(val("--hints") == "1");
+    // every setting belongs to a page of the settings window
+    const auto& sections = settings_sections();
+    for (const auto& st : settings_schema())
+        CHECK(std::find(sections.begin(), sections.end(), st.section) != sections.end());
+}
+
 TEST_CASE("launcher: toolchain check with manifest") {
     auto inst = fresh_dir("bisr_test_tools");
     auto checks = check_toolchain(inst, false);

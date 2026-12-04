@@ -60,6 +60,13 @@ jobs:
         run: test -x build/bis_pc_romfree
       - name: Unit tests
         run: ctest --test-dir build --output-on-failure
+      - name: Upload frontend layout screenshots (synthetic test pattern, no game data)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BISR-frontend-screenshots
+          path: build/frontend_shots/*.bmp
+          if-no-files-found: warn
 
   macos:
     name: macOS (Clang, SDL3)

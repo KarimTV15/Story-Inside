@@ -42,6 +42,7 @@ void hostprof_stop(void);
 extern volatile int hostprof_active;
 #ifdef PLATFORM_SDL
 #include "frontend.h"
+#include "input_map.h"   /* BISR: input_map_xy_buffer */
 #endif
 
 /* Fehlersuche-Schalter, einmal beim Start gelesen (getenv ist zu langsam fuer heisse Pfade) */
@@ -1063,6 +1064,7 @@ static void vblank(CPU *c) {
         platform_inhibit_irq++;
         render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
         render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
+        frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
         frontend_present(top, bottom);
         if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
         {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
@@ -1097,7 +1099,7 @@ static void vblank(CPU *c) {
          * the NitroSDK ARM7 writes it (pad_xyButton.c). The game reads KEYINPUT | this word,
          * so any bit 0-9 here hides a button: an earlier BISR "pen up" bit 6 blocked Up,
          * and while touching it reported Up as held. */
-        uint16_t xyv = (uint16_t)(keys_xy & 0x0c00u);
+        uint16_t xyv = input_map_xy_buffer(keys_xy);   /* unit-tested in test_input_map.c */
         xy[0] = (uint8_t)xyv; xy[1] = (uint8_t)(xyv >> 8);
         /* ARM7-Ersatz: VBlank-Zähler im Systembereich (0x027FFC3C). Die Frame-Funktion
          * 0x01ff8d18 ruft daraus pro vergangenem Frame die Sound-Verwaltung (NNS) auf. */
@@ -1472,8 +1474,8 @@ static void boot_entry(CPU *c, void *arg) {
  *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
  *                         standardmaessig nach <extract>/../../saves/bis.sav) */
 static int no_save;
-static const char *rom_override;
-static int language_opt = -1;      /* BISR: --language, firmware language code (1 = English ...) */   /* BISR: --rom, the player's ROM where it is (no copy needed) */
+static const char *rom_override;   /* BISR: --rom, the player's ROM where it is (no copy needed) */
+static int language_opt = -1;      /* BISR: --language, firmware language code (1 = English ...) */
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1516,6 +1518,20 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--hide-fps")) { set_option_env("BIS_SHOW_FPS", "0"); continue; }
         if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
         if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
+        /* BISR 0.2.4: immersive 16:9 and controller stylus (read in frontend_sdl.c) */
+        {
+            static const char *const map[][2] = {
+                {"--overlay", "BIS_OVERLAY"}, {"--overlay-pos", "BIS_OVERLAY_POS"},
+                {"--overlay-size", "BIS_OVERLAY_SIZE"}, {"--overlay-opacity", "BIS_OVERLAY_OPACITY"},
+                {"--backdrop", "BIS_BACKDROP"}, {"--stylus-speed", "BIS_STYLUS_SPEED"},
+                {"--stylus-precise", "BIS_STYLUS_PRECISE"}, {"--touch-assist", "BIS_TOUCH_ASSIST"},
+                {"--cursor", "BIS_CURSOR"}, {"--hints", "BIS_HINTS"},
+            };
+            int hit = 0;
+            for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++)
+                if (!strcmp(a, map[k][0]) && i + 1 < argc) { set_option_env(map[k][1], argv[++i]); hit = 1; break; }
+            if (hit) continue;
+        }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--rom") && i + 1 < argc) { rom_override = argv[++i]; continue; }
         if (!strcmp(a, "--language") && i + 1 < argc) { language_opt = arm7_spi_language_code(argv[++i]); continue; }
@@ -1628,7 +1644,7 @@ int main(int argc, char **argv) {
     wr32(0x027ffc00u + 0x388 + 4, 0xffffffffu);
     HLE(SIMULIERT, "ARM7: alle PXI-Kanaele als bereit gemeldet (ohne echte Gegenstelle)");
     set_io16(0x130, 0x03ff);
-    wr16(HW_BUTTON_XY_BUF, keys_xy & 0x0c00u);   /* BISR: X/Y not pressed (active-low), no other bits */
+    wr16(HW_BUTTON_XY_BUF, input_map_xy_buffer(keys_xy));   /* BISR: X/Y not pressed (active-low), no other bits */
     arm7_spi_reset();
     arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */
     if (language_opt >= 0) arm7_spi_set_language(language_opt);   /* BISR: --language */

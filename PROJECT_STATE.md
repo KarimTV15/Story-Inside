@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-04_
 
 ## Repository
 
@@ -22,7 +22,7 @@ commit as the work it describes, so it cannot name its own hash.
 |--------|-------|
 | LOCAL COMMIT | None pending at the time of writing. |
 | PUSHED | `develop` up to and including this commit. |
-| CI VERIFIED | `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
+| CI VERIFIED | 0.2.4-preview (PC experience): not yet - see the Actions tab for the run of this commit; not claimed until checked. `64763eb` (0.2.3-preview: Up fix, language/VSync/FPS/sound-buffer settings): run 47219032035, all 6 jobs. `8f35bc1` (0.2.2-preview, bisr_build.json fix): run 47210194443, all 6 jobs. `6acb0e7` (ROM passed to the game at run time, 0.2.1-preview): run 47206287834, all 6 jobs (macOS after a re-run of a cancelled job). `0c06512` (alternate-dump module check, ARM7 BIOS step, smoke test step 6): run 47203538884, all 6 jobs. `cb4b2aa` (BISR.exe, Windows package, text speed, layouts): run 47190295916, all jobs incl. *Windows package*. `beb64c8` (touch/mic/controller, portable runtime): run 47177229061; `86fb1a9` (PM channel, ROM tool, docs): run 47178218364; `1defd12` (default save file): run 47179380124; `fc38469` (soft reset): run 47179764556. All passed all jobs: guard, Linux GCC+SDL3, macOS Clang+SDL3, Windows MinGW+SDL3, Windows MSVC. Later commits: see the Actions tab; not claimed here until checked. |
 | RELEASED | None. |
 
 ## Windows app status (BISR.exe)
@@ -63,6 +63,10 @@ commit as the work it describes, so it cannot name its own hash.
 | Fast forward, volume | Compiles and links (CI); **untested in game** |
 | Faster text (Original/1.5x/2x/Instant) | Hook on `clMesWin::advanceText` (EUR 0x0200ef50, size 0x4d8 identical in `port/config/eur` and mlbis-decomp; struct offsets from the matched decompilation). Flag logic unit-tested; **untested in game** |
 | Screen layouts (vertical, side by side, single screen, swap, integer scaling) | Geometry and touch mapping unit-tested; **untested in game** |
+| 0.2.4: Immersive 16:9 / Main + overlay, backdrop, overlay auto/F9, main screen following POWCNT1 | Unit tests (`port_input_map`) and integration test of the real SDL frontend with the offscreen driver (`port_frontend_sdl`, pixel checks + screenshots of a synthetic test pattern); **untested in game** |
+| 0.2.4: Controller stylus (R3 mode, touch/drag, rapid tap, circle) | Unit tests and `port_frontend_sdl` with an SDL virtual gamepad (incl. Up while touching); **untested in game and with a physical controller** |
+| 0.2.4: FPS display (game Hz, draw fps, frame time, underruns, display Hz) | Built and drawn in the integration test; values **not checked in game** |
+| 0.2.4: mini-game auto-complete/skip, true widescreen 3D, simulation above 59.83 Hz | **Not implemented**, reasons in `docs/PC_EXPERIENCE.md` |
 
 ## Gameplay milestone
 

@@ -4,6 +4,11 @@
 
 int frontend_init(void);                                         /* 1 = ok */
 void frontend_present(const uint32_t *top, const uint32_t *bottom);   /* je 256x192, 0x00RRGGBB */
+/* BISR: which physical screen shows the game's main 2D/3D engine (POWCNT1 bit 15). The
+ * immersive 16:9 layout makes that screen the big one (follows changes after 10 frames). */
+void frontend_set_main_screen(int engine_a_on_top);
+/* BISR: redraws the last frame and writes the window contents as a BMP (F12). 1 = ok */
+int frontend_save_screenshot(const char *path);
 /* Liest Tastatur: keys = KEYINPUT-Bits (aktiv-niedrig), xy = Bits 10 (X) / 11 (Y).
  * Rückgabe 0 = Fenster geschlossen. */
 int frontend_poll(uint16_t *keys, uint16_t *xy);

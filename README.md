@@ -32,7 +32,9 @@ can be built. The USA version is recognised but not supported yet. Details, the 
 build and controls: **[docs/ROM_AND_WINDOWS_BUILD.md](docs/ROM_AND_WINDOWS_BUILD.md)**.
 
 Controls: keyboard, mouse as the stylus, M to blow into the microphone, and any
-SDL3 gamepad (right stick moves a stylus cursor).
+SDL3 gamepad, including the touch screen (R3: stylus mode). Default display:
+Immersive 16:9 (main screen large, second screen as an overlay when needed).
+See [docs/PC_EXPERIENCE.md](docs/PC_EXPERIENCE.md) for what was done and what is not possible.
 
 ## What BISR adds to bis-recomp
 

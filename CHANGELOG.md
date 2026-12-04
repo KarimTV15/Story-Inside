@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### Added (develop) - 0.2.4-preview "PC experience" (untested in game)
+- **Touch screen with a controller** (virtual stylus, `input_map.c` `stylus_update`):
+  R3 toggles stylus mode; left/right stick move the cursor (speed and fine
+  response configurable), A/LB/RT touch while held (tap, hold, drag), X rapid
+  tapping, Y circles. Feeds the same ARM7 touch emulation as the mouse; no game
+  memory is written. Mini-game auto-complete/skip not implemented (reason in
+  `docs/PC_EXPERIENCE.md`).
+- **Immersive 16:9** (new default layout for new installs): main screen large,
+  follows the game's main engine (POWCNT1 bit 15, 10-frame hysteresis), second
+  screen as overlay (auto/always/never, F9, corner, size, opacity), blurred
+  backdrop of the main screen instead of black bars. Also "Main + overlay".
+  All layouts are now placed in output pixels (`view_compute`); mouse touches
+  work on the overlay. True widescreen 3D investigated: not feasible (2D layers
+  are 256 px wide); see docs.
+- **Timing audit**: game logic is frame-counted; the simulation stays at
+  59.83 Hz on purpose. FPS display (F8) now shows game Hz, drawn fps, frame
+  time, sound underruns and the monitor refresh rate.
+- F12 screenshot; on-screen hints (stylus mode, microphone).
+- Launcher: settings window split into pages General / Display /
+  Touchscreen & Accessibility; new options passed to the game.
+- Build format 4: builds from 0.2.3 must be rebuilt.
+- Fixed: `frontend_init` now resets per-run display/touch state (matters after a
+  soft reset); found by the new test.
+- Tests: `port_frontend_sdl` runs the real SDL frontend with the offscreen video
+  driver and an SDL virtual gamepad (controller, stylus, the 0.2.2 "Up" bug,
+  layout pixel checks, screenshots); new unit tests for views, stylus and the
+  XY word; launcher settings tests.
+- BISR: `port/` changes: `input_map.c/.h`, `frontend_sdl.c`, `frontend.h`,
+  `boot_test.c` (options, main-screen report, XY word helper),
+  `input_map.c` now also in the headless build (`run_boot.bat`, cmake).
+
 ### Fixed / added (develop) - 0.2.3-preview (after the first play test)
 - **Up did not work** (keyboard and controller): the runtime wrote a "pen up"
   flag into bit 6 of `HW_BUTTON_XY_BUF`, which the game ORs with KEYINPUT, so Up

@@ -169,7 +169,10 @@ Logs go to the console. Please report which scene you reached and any
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
 | Tab | Fast forward (hold; "toggle" and 2x/3x/4x in BISR.exe settings) |
+| F8 | FPS display on/off (game rate, drawn frames, frame time, sound underruns) |
+| F9 | Show/hide the second screen (16:9 layouts) |
 | F10 | Swap the screens (layouts: BISR.exe settings) |
+| F12 | Screenshot (BMP, in the game's working folder) |
 | F11 / Esc | Fullscreen / Quit |
 | L + R + Start + Select | The game's soft reset: the window closes and the game restarts (save is kept) |
 
@@ -181,9 +184,15 @@ Controllers (any SDL3-supported gamepad, plug in any time, up to 4):
 | D-pad or left stick | D-pad |
 | LB or LT / RB or RT | L / R |
 | Start / Back (View) | Start / Select |
-| Right stick | Moves a stylus cursor on the bottom screen |
-| Right stick click (R3) | Touch at the cursor |
+| Right stick | Moves the stylus cursor on the bottom screen |
+| Right stick click (R3) | Stylus mode on/off (see below) |
 | Left stick click (L3) | Microphone ("blow") |
+
+Stylus mode (0.2.4) plays the touch screen with the controller: the left stick also
+moves the cursor, **A / LB / RT** touch while held (drag by moving), **X** taps
+rapidly, **Y** draws circles. The d-pad, B, R, Start and Select keep working.
+Speed, precision, assists, cursor and hints: BISR.exe settings, page
+*Touchscreen / Accessibility*. Details and limits: [PC_EXPERIENCE.md](PC_EXPERIENCE.md).
 
 Set the environment variable `BIS_PAD_LAYOUT=label` to map by the printed
 labels instead (Xbox: A = A, B = B, X = X, Y = Y).

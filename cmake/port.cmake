@@ -40,7 +40,7 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
-        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c
+        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
@@ -56,7 +56,7 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
         find_package(SDL3 CONFIG QUIET)
         if(SDL3_FOUND)
             message(STATUS "BISR: SDL3 ${SDL3_VERSION} found - linking the SDL frontend (ROM-free)")
-            add_executable(bis_pc_romfree ${BISR_RT_SOURCES} ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)
+            add_executable(bis_pc_romfree ${BISR_RT_SOURCES} ${BISR_RT}/frontend_sdl.c)
             bisr_port_c_options(bis_pc_romfree)
             target_include_directories(bis_pc_romfree PRIVATE ${BISR_PORT_DIR}/test/romfree)
             target_compile_definitions(bis_pc_romfree PRIVATE RC_TRACE PLATFORM_SDL)
@@ -65,6 +65,14 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
             if(WIN32)
                 target_link_libraries(bis_pc_romfree PRIVATE winmm)
             endif()
+            # BISR: frontend integration test (offscreen video, virtual gamepad, no ROM)
+            add_executable(bis_test_frontend_sdl ${BISR_PORT_DIR}/test/test_frontend_sdl.c
+                           ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)
+            bisr_port_c_options(bis_test_frontend_sdl)
+            target_compile_definitions(bis_test_frontend_sdl PRIVATE PLATFORM_SDL)
+            target_link_libraries(bis_test_frontend_sdl PRIVATE SDL3::SDL3)
+            file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/frontend_shots)
+            add_test(NAME port_frontend_sdl COMMAND bis_test_frontend_sdl ${CMAKE_CURRENT_BINARY_DIR}/frontend_shots)
         else()
             message(STATUS "BISR: SDL3 not found - skipping the SDL frontend link check")
         endif()

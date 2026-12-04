@@ -14,9 +14,10 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.3-preview";
-// bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps.
-inline constexpr int kBuildFormat = 3;
+inline constexpr std::string_view kVersion = "0.2.4-preview";
+// bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
+// 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4).
+inline constexpr int kBuildFormat = 4;
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -81,7 +82,10 @@ SetupEvent parse_setup_line(std::string_view line);
 struct Setting {
     std::string_view key, label, help;
     std::vector<std::pair<std::string_view, std::string_view>> choices;   // value, label; first = default
+    std::string_view section = "General";   // BISR 0.2.4: page in the settings window
 };
+// BISR 0.2.4: the settings window pages, in order
+const std::vector<std::string_view>& settings_sections();
 const std::vector<Setting>& settings_schema();
 
 class Settings {

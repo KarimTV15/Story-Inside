@@ -12,6 +12,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -96,7 +98,7 @@ enum : UINT {
 enum : int {
     ID_SELECT = 100, ID_BUILD, ID_PLAY, ID_CANCEL,
     ID_SETTINGS, ID_CONTROLS, ID_COMPAT, ID_SAVES, ID_LOG, ID_ABOUT,
-    ID_SETTINGS_OK = 300, ID_SETTINGS_CANCEL, ID_SETTINGS_COMBO = 400,
+    ID_SETTINGS_OK = 300, ID_SETTINGS_CANCEL, ID_SETTINGS_PAGE = 350, ID_SETTINGS_COMBO = 400,
     ID_LOG_FOLDER = 500,
 };
 
@@ -721,6 +723,22 @@ void on_game_done(DWORD code) {
 
 HWND g_settings{};
 std::vector<HWND> g_settings_combos;
+// BISR 0.2.4: one page per section (General / Display / Touchscreen / Accessibility);
+// every row has a label, a combo box and a help text
+std::vector<std::array<HWND, 3>> g_settings_rows;
+std::vector<HWND> g_settings_pages;
+
+void show_settings_page(std::size_t page) {
+    const auto& schema = settings_schema();
+    const auto& sections = settings_sections();
+    for (std::size_t i = 0; i < schema.size() && i < g_settings_rows.size(); ++i) {
+        const int cmd = schema[i].section == sections[page] ? SW_SHOW : SW_HIDE;
+        for (HWND w : g_settings_rows[i]) ShowWindow(w, cmd);
+    }
+    for (std::size_t p = 0; p < g_settings_pages.size(); ++p) {
+        SendMessageW(g_settings_pages[p], BM_SETCHECK, p == page ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
+}
 
 LRESULT CALLBACK settings_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
@@ -737,6 +755,8 @@ LRESULT CALLBACK settings_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             DestroyWindow(h);
         } else if (LOWORD(wp) == ID_SETTINGS_CANCEL) {
             DestroyWindow(h);
+        } else if (LOWORD(wp) >= ID_SETTINGS_PAGE && LOWORD(wp) < ID_SETTINGS_COMBO) {
+            show_settings_page(static_cast<std::size_t>(LOWORD(wp) - ID_SETTINGS_PAGE));
         }
         return 0;
     case WM_CLOSE:
@@ -764,16 +784,36 @@ void open_settings() {
         registered = true;
     }
     const auto& schema = settings_schema();
-    const int row = px(34), w = px(560);
-    const int h = static_cast<int>(schema.size()) * row + px(110);
+    const auto& sections = settings_sections();
+    std::size_t rows_max = 0;
+    for (auto sec : sections) {
+        std::size_t n = 0;
+        for (const auto& st : schema) n += st.section == sec ? 1 : 0;
+        rows_max = std::max(rows_max, n);
+    }
+    const int row = px(34), w = px(720), top = px(52);
+    const int h = static_cast<int>(rows_max) * row + top + px(110);
     RECT pr;
     GetWindowRect(g.wnd, &pr);
     g_settings = CreateWindowExW(WS_EX_DLGMODALFRAME, L"BISRSettings", L"BISR - Settings",
                                  WS_POPUP | WS_CAPTION | WS_SYSMENU, pr.left + px(60), pr.top + px(60), w, h, g.wnd,
                                  nullptr, g.inst, nullptr);
     g_settings_combos.clear();
-    int y = px(14);
+    g_settings_rows.clear();
+    g_settings_pages.clear();
+    for (std::size_t p = 0; p < sections.size(); ++p) {
+        HWND b = make(L"BUTTON", widen(sections[p]).c_str(), BS_AUTORADIOBUTTON | BS_PUSHLIKE | WS_TABSTOP,
+                      ID_SETTINGS_PAGE + static_cast<int>(p), g_settings);
+        MoveWindow(b, px(14) + static_cast<int>(p) * px(200), px(12), px(192), px(30), TRUE);
+        g_settings_pages.push_back(b);
+    }
+    std::vector<int> page_y(sections.size(), top);
     for (std::size_t i = 0; i < schema.size(); ++i) {
+        std::size_t page = 0;
+        for (std::size_t p = 0; p < sections.size(); ++p) {
+            if (sections[p] == schema[i].section) page = p;
+        }
+        int& y = page_y[page];
         HWND l = make(L"STATIC", widen(schema[i].label).c_str(), SS_LEFT, -1, g_settings);
         MoveWindow(l, px(14), y + px(4), px(200), px(22), TRUE);
         HWND c = make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL,
@@ -787,17 +827,22 @@ void open_settings() {
         HWND hint = make(L"STATIC", widen(schema[i].help).c_str(), SS_LEFT | SS_ENDELLIPSIS, -1, g_settings);
         MoveWindow(hint, px(372), y + px(4), w - px(390), px(22), TRUE);
         g_settings_combos.push_back(c);
+        g_settings_rows.push_back({l, c, hint});
         y += row;
     }
-    HWND note = make(L"STATIC", L"Applies the next time you click PLAY. While playing: F10 swap screens, F11 fullscreen, Tab fast forward.",
+    const int y = top + static_cast<int>(rows_max) * row;
+    HWND note = make(L"STATIC",
+                     L"Applies the next time you click PLAY. While playing: F8 FPS, F9 overlay, F10 swap screens, "
+                     L"F11 fullscreen, F12 screenshot, Tab fast forward, R3 controller stylus.",
                      SS_LEFT, -1, g_settings);
-    MoveWindow(note, px(14), y + px(4), w - px(28), px(22), TRUE);
+    MoveWindow(note, px(14), y + px(4), w - px(28), px(40), TRUE);
     HWND ok = make(L"BUTTON", L"Save", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_SETTINGS_OK, g_settings);
     HWND cancel = make(L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, ID_SETTINGS_CANCEL, g_settings);
     RECT cr;
     GetClientRect(g_settings, &cr);
     MoveWindow(ok, cr.right - px(220), cr.bottom - px(42), px(100), px(30), TRUE);
     MoveWindow(cancel, cr.right - px(112), cr.bottom - px(42), px(100), px(30), TRUE);
+    show_settings_page(0);
     EnableWindow(g.wnd, FALSE);
     ShowWindow(g_settings, SW_SHOW);
 }
@@ -823,8 +868,15 @@ void show_controls() {
                 L"  D-pad / left stick\t\tD-pad\n"
                 L"  LB, LT / RB, RT\t\tL / R\n"
                 L"  Start / Back\t\tStart / Select\n"
-                L"  Right stick\t\tMoves a stylus cursor; R3 touches\n"
-                L"  L3\t\t\tMicrophone (blow)",
+                L"  L3\t\t\tMicrophone (blow)\n\n"
+                L"Touch screen with a controller (no mouse needed)\n"
+                L"  Right stick\t\tMoves the stylus cursor\n"
+                L"  R3 (press right stick)\tStylus mode on/off. In stylus mode:\n"
+                L"    Left stick\t\tMoves the cursor (D-pad still walks)\n"
+                L"    A / LB / RT (hold)\tTouch, drag, draw\n"
+                L"    X (hold)\t\tRapid tapping\n"
+                L"    Y (hold)\t\tCircles around the cursor\n\n"
+                L"  F8 / F9 / F12\t\tFPS display / second screen overlay / screenshot",
                 L"BISR - Controls", MB_ICONINFORMATION);
 }
 
