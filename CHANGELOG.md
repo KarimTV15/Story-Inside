@@ -48,6 +48,9 @@
   deliberately non-atomic writer fails it with 53 torn saves). POSIX only.
 - **CI**: new job *Linux sanitizers* runs every test with AddressSanitizer,
   UndefinedBehaviorSanitizer and leak detection (`-DBISR_SANITIZE=ON`).
+- **Docs**: `docs/TESTING.md` (what each automated test covers, simulated tests versus
+  real gameplay tests); provenance of the sound references read for 0.2.7.
+- Build format 7: builds from 0.2.6 must be rebuilt (sound driver and save changes).
 
 ### Added / fixed (develop) - 0.2.6-preview "sound, compiler download, legal" (untested in game)
 - **Echo**: investigated, not added. The game never starts the DS capture units

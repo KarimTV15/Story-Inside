@@ -107,6 +107,14 @@ accepted only after every code module matched during the build; see
   exactly as upstream's dsd did is only confirmed once a build with the ROM
   succeeds.
 - Installer (`BISR-Setup-x64.exe`): not made; the portable zip comes first.
+- Dependency review (0.2.7): the bundled Python 3.12.10 is the last Windows binary of 3.12
+  (3.12 now gets source-only security fixes). Python 3.14.10 (NuGet, contains OpenSSL
+  3.5.9) was checked as a replacement: same package layout, PSF licence. **Not switched
+  yet**: `recomp.py` can only be exercised end to end with the ROM, and 3.12.10 is the
+  version the owner's real build used. Planned after the next successful real-ROM build;
+  it then needs new hashes in `scripts/windows_tools.json`, the OpenSSL 3.5.9 licence file
+  and updated notices. The bundled Python only runs BISR's own scripts on local files (no
+  network use), which limits the exposure meanwhile.
 
 - **Play test on Windows with the real ROM** (owner): run BISR.exe, build,
   play; send the build log / game.log: verify touch, mic,
