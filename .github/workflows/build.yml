@@ -60,6 +60,49 @@ jobs:
         run: test -x build/bis_pc_romfree
       - name: Unit tests
         run: ctest --test-dir build --output-on-failure
+      - name: Upload frontend layout screenshots (synthetic test pattern, no game data)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BISR-frontend-screenshots
+          path: build/frontend_shots/*.bmp
+          if-no-files-found: warn
+
+  linux-sanitizers:
+    # BISR 0.2.7: all tests (incl. the sound driver fuzz test and the SDL frontend with the
+    # dummy drivers) under AddressSanitizer + UndefinedBehaviorSanitizer
+    name: Linux sanitizers (ASan + UBSan)
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ env.SDL_VERSION }}-ubuntu-headless-v1
+      - name: Build SDL3 (headless)
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b release-${SDL_VERSION} https://github.com/libsdl-org/SDL sdl-src
+          cmake -S sdl-src -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DCMAKE_INSTALL_PREFIX=$HOME/sdl3
+          cmake --build sdl-build --parallel 2
+          cmake --install sdl-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBISR_SANITIZE=ON -DCMAKE_PREFIX_PATH=$HOME/sdl3
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Tests under the sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --timeout 1200
 
   macos:
     name: macOS (Clang, SDL3)
@@ -124,21 +167,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: false
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-      - name: Build BISR.exe (static, no DLLs needed)
-        shell: msys2 {0}
-        run: |
-          cmake -S . -B build-pkg -G Ninja -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DBISR_BUILD_PORT=OFF
-          cmake --build build-pkg --parallel 2 --target BISR bisr_tests
-          ./build-pkg/tests/bisr_tests.exe
-          objdump -p build-pkg/BISR.exe | grep "DLL Name" | tee build-pkg/BISR-dlls.txt
       - name: Cache downloaded tools
         uses: actions/cache@v4
         with:
@@ -147,39 +175,94 @@ jobs:
       - name: Fetch pinned build tools (SHA-256 verified)
         shell: pwsh
         run: python scripts/fetch_windows_tools.py --dest pkgtools --cache tool-cache
+      - name: Fetch the pinned compiler for BISR.exe (w64devkit, SHA-256 verified)
+        shell: pwsh
+        run: |
+          # BISR 0.2.6: BISR.exe is built with the same pinned compiler that players download,
+          # not with MSYS2's current GCC, so the package can be rebuilt bit-for-bit.
+          $t = (Get-Content scripts/windows_tools.json | ConvertFrom-Json).tools | Where-Object { $_.name -like 'w64devkit*' }
+          $file = "tool-cache/" + ($t.url -split '/')[-1]
+          New-Item -ItemType Directory -Force tool-cache | Out-Null
+          if (!(Test-Path $file)) { Invoke-WebRequest -Uri $t.url -OutFile $file }
+          $h = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+          if ($h -ne $t.sha256) { throw "w64devkit SHA-256 mismatch: $h" }
+          & $file -y "-o$env:RUNNER_TEMP" | Out-Null
+          & "$env:RUNNER_TEMP/w64devkit/bin/gcc.exe" --version
+      - name: Build BISR.exe (static, no DLLs needed)
+        shell: pwsh
+        run: |
+          $dk = "$env:RUNNER_TEMP/w64devkit/bin"
+          $env:PATH = "$dk;$env:PATH"
+          cmake -S . -B build-pkg -G Ninja "-DCMAKE_MAKE_PROGRAM=$PWD/pkgtools/tools/ninja.exe" "-DCMAKE_C_COMPILER=$dk/gcc.exe" "-DCMAKE_CXX_COMPILER=$dk/g++.exe" -DCMAKE_BUILD_TYPE=Release -DBISR_WARNINGS_AS_ERRORS=ON -DBISR_BUILD_PORT=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build-pkg --parallel 2 --target BISR bisr_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build-pkg/tests/bisr_tests.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$dk/objdump.exe" -p build-pkg/BISR.exe | Select-String "DLL Name" | Tee-Object build-pkg/BISR-dlls.txt
+          (Get-FileHash -Algorithm SHA256 build-pkg/BISR.exe).Hash
       - name: Assemble BISR-Windows-x64.zip
         shell: pwsh
         run: python scripts/package_windows.py --launcher build-pkg/BISR.exe --tools pkgtools --out dist
       - name: Smoke test the package (no ROM)
         shell: pwsh
         run: python scripts/smoke_test_package.py dist/BISR-Windows-x64.zip "$env:RUNNER_TEMP/bisr-smoke"
-      - name: Screenshot of the launcher window (synthetic non-game file)
+      - name: Screenshots of the launcher (synthetic non-game file)
         if: always()
         shell: pwsh
         run: |
+          # BISR 0.2.6: main window and the settings pages Display / Sound / Touchscreen, each
+          # cropped to the BISR window. A synthetic file is selected: no game data is shown.
           $app = "$env:RUNNER_TEMP/bisr-smoke/BISR-Windows-x64"
           if (!(Test-Path "$app/BISR.exe")) { exit 0 }
           New-Item -ItemType File -Force "$app/portable.txt" | Out-Null
-          $p = Start-Process "$app/BISR.exe" -ArgumentList "`"$env:RUNNER_TEMP/bisr-smoke/synthetic.nds`"" -PassThru
-          Start-Sleep -Seconds 8
+          New-Item -ItemType Directory -Force dist/screenshots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          New-Item -ItemType Directory -Force dist | Out-Null
-          $bmp.Save("dist/launcher-screenshot.png")
-          # Half-size copy in the log as base64 (between markers), for viewers without artifact access
-          $small = New-Object System.Drawing.Bitmap ([int]($b.Width / 2)), ([int]($b.Height / 2))
-          $g2 = [System.Drawing.Graphics]::FromImage($small)
-          $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-          $g2.DrawImage($bmp, 0, 0, $small.Width, $small.Height)
-          $ms = New-Object System.IO.MemoryStream
-          $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-          Write-Output "BISR-SCREENSHOT-BEGIN"
-          [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output $_ }
-          Write-Output "BISR-SCREENSHOT-END"
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+          }
+          "@
+          function Shot($name, $class) {
+            # [NullString]: PowerShell would pass $null as "" (a window with an empty title)
+            $h = [IntPtr]::Zero
+            for ($i = 0; $i -lt 10 -and $h -eq [IntPtr]::Zero; $i++) {
+              $h = [W]::FindWindow($class, [NullString]::Value)
+              if ($h -eq [IntPtr]::Zero) { Start-Sleep -Seconds 1 }
+            }
+            if ($h -eq [IntPtr]::Zero) { Write-Output "window $class not found"; return }
+            [W]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep -Milliseconds 700
+            $r = New-Object W+R
+            [W]::GetWindowRect($h, [ref]$r) | Out-Null
+            $bmp = New-Object System.Drawing.Bitmap ($r.Ri - $r.L), ($r.B - $r.T)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
+            $bmp.Save("dist/screenshots/$name.png")
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            # copy in the log (base64 between markers) for viewers without artifact access
+            Write-Output "BISR-SCREENSHOT-BEGIN $name"
+            [Convert]::ToBase64String($ms.ToArray()) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output $_ }
+            Write-Output "BISR-SCREENSHOT-END $name"
+          }
+          $rom = "`"$env:RUNNER_TEMP/bisr-smoke/synthetic.nds`""
+          $p = Start-Process "$app/BISR.exe" -ArgumentList $rom -PassThru
+          Start-Sleep -Seconds 8
+          Shot "launcher" "BISRMain"
           Stop-Process -Id $p.Id -Force
+          foreach ($page in @(@(1, "settings-display"), @(2, "settings-sound"), @(3, "settings-touchscreen"))) {
+            $p = Start-Process "$app/BISR.exe" -ArgumentList @($rom, "--settings-page", $page[0]) -PassThru
+            Start-Sleep -Seconds 6
+            Shot $page[1] "BISRSettings"
+            Stop-Process -Id $p.Id -Force
+          }
+          Copy-Item dist/screenshots/launcher.png dist/launcher-screenshot.png -ErrorAction SilentlyContinue
       - name: Upload BISR-Windows-x64
         uses: actions/upload-artifact@v4
         with:
@@ -196,5 +279,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: launcher-screenshot
-          path: dist/launcher-screenshot.png
+          path: |
+            dist/launcher-screenshot.png
+            dist/screenshots/*.png
           if-no-files-found: ignore

@@ -11,3 +11,9 @@ void sound_vblank(void);
 /* Mixer (32728 Hz, Stereo, int16): Zahl der seit dem letzten Aufruf erzeugten Samples
  * abholen. Liefert höchstens max Sample-Paare. */
 int sound_take_samples(int16_t *out, int max);
+
+/* BISR: linear sample interpolation on/off (default: BIS_AUDIO_INTERP, off = DS behaviour) */
+void sound_set_interpolation(int on);
+
+/* BISR: number of output samples clipped (too loud) since the last call (FPS display) */
+uint32_t sound_take_clip_count(void);

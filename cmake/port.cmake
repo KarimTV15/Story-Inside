@@ -16,6 +16,11 @@ option(BISR_WITH_SDL "Also link the SDL3 frontend if SDL3 is available" ON)
 
 function(bisr_port_c_options target)
     set_target_properties(${target} PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+    if(NOT MSVC)
+        # BISR: calling an undeclared function is an error on newer compilers (GCC 14, Clang);
+        # make it one everywhere, also under -w, so a missing #include fails locally too
+        target_compile_options(${target} PRIVATE -Werror=implicit-function-declaration)
+    endif()
     target_include_directories(${target} PRIVATE ${BISR_PORT_DIR}/include ${BISR_RT})
     if(NOT MSVC)
         target_link_libraries(${target} PRIVATE m)
@@ -40,14 +45,15 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
-        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c
+        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
     bisr_port_c_options(bis_runtime_romfree)
     target_include_directories(bis_runtime_romfree PRIVATE ${BISR_PORT_DIR}/test/romfree)
     target_compile_definitions(bis_runtime_romfree PRIVATE RC_TRACE)
-    target_compile_options(bis_runtime_romfree PRIVATE -w)   # upstream code, as in its own build
+    # BISR: no -w here: the runtime builds without default warnings, and -w would also hide
+    # -Werror=implicit-function-declaration (a missing #include broke CI for 0.2.4)
     if(WIN32)
         target_link_libraries(bis_runtime_romfree PRIVATE winmm)
     endif()
@@ -56,15 +62,65 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
         find_package(SDL3 CONFIG QUIET)
         if(SDL3_FOUND)
             message(STATUS "BISR: SDL3 ${SDL3_VERSION} found - linking the SDL frontend (ROM-free)")
-            add_executable(bis_pc_romfree ${BISR_RT_SOURCES} ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)
+            add_executable(bis_pc_romfree ${BISR_RT_SOURCES} ${BISR_RT}/frontend_sdl.c)
             bisr_port_c_options(bis_pc_romfree)
             target_include_directories(bis_pc_romfree PRIVATE ${BISR_PORT_DIR}/test/romfree)
             target_compile_definitions(bis_pc_romfree PRIVATE RC_TRACE PLATFORM_SDL)
-            target_compile_options(bis_pc_romfree PRIVATE -w)
             target_link_libraries(bis_pc_romfree PRIVATE SDL3::SDL3)
             if(WIN32)
                 target_link_libraries(bis_pc_romfree PRIVATE winmm)
             endif()
+            # BISR 0.2.7: ROM-free whole-application test: the complete windowed runtime with a
+            # synthetic rc_main instead of the game (port/recomp/test/romfree/harness_main.c)
+            set(BISR_HARNESS_SOURCES ${BISR_RT_SOURCES})
+            list(REMOVE_ITEM BISR_HARNESS_SOURCES ${BISR_PORT_DIR}/test/romfree/stubs.c)
+            add_executable(bis_pc_harness ${BISR_HARNESS_SOURCES} ${BISR_RT}/frontend_sdl.c
+                           ${BISR_PORT_DIR}/test/romfree/harness_main.c)
+            bisr_port_c_options(bis_pc_harness)
+            target_include_directories(bis_pc_harness PRIVATE ${BISR_PORT_DIR}/test/romfree)
+            target_compile_definitions(bis_pc_harness PRIVATE PLATFORM_SDL)
+            target_link_libraries(bis_pc_harness PRIVATE SDL3::SDL3)
+            if(WIN32)
+                target_link_libraries(bis_pc_harness PRIVATE winmm)
+            endif()
+            # synthetic stand-ins for the extracted game files and the ROM (no game data)
+            set(BISR_HARNESS_DIR ${CMAKE_CURRENT_BINARY_DIR}/harness)
+            foreach(f arm9.bin itcm.bin dtcm.bin)
+                file(WRITE ${BISR_HARNESS_DIR}/extract/eur/arm9/${f} "")
+            endforeach()
+            string(REPEAT "BISR synthetic test file, not a ROM. " 64 BISR_HARNESS_ROM)
+            file(WRITE ${BISR_HARNESS_DIR}/synthetic.nds "${BISR_HARNESS_ROM}")
+            if(APPLE)
+                set(BISR_HARNESS_VIDEO dummy)
+            else()
+                set(BISR_HARNESS_VIDEO offscreen)
+            endif()
+            add_test(NAME port_whole_app
+                     COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
+                             --save ${BISR_HARNESS_DIR}/bis.sav 5000)
+            set_tests_properties(port_whole_app PROPERTIES
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_SCALE=2;BIS_NO_RESTART=1;BISR_HARNESS_SHOT=${BISR_HARNESS_DIR}/shot.bmp"
+                PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
+                FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
+                TIMEOUT 300)
+            # the same in the default layout of new installs (immersive 16:9), started in fullscreen
+            add_test(NAME port_whole_app_immersive
+                     COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
+                             --save ${BISR_HARNESS_DIR}/bis.sav 5000)
+            set_tests_properties(port_whole_app_immersive PROPERTIES
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_LAYOUT=immersive;BIS_OVERLAY=auto;BIS_FULLSCREEN=1;BIS_NO_RESTART=1"
+                PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
+                FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
+                TIMEOUT 300)
+
+            # BISR: frontend integration test (offscreen video, virtual gamepad, no ROM)
+            add_executable(bis_test_frontend_sdl ${BISR_PORT_DIR}/test/test_frontend_sdl.c
+                           ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)
+            bisr_port_c_options(bis_test_frontend_sdl)
+            target_compile_definitions(bis_test_frontend_sdl PRIVATE PLATFORM_SDL)
+            target_link_libraries(bis_test_frontend_sdl PRIVATE SDL3::SDL3)
+            file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/frontend_shots)
+            add_test(NAME port_frontend_sdl COMMAND bis_test_frontend_sdl ${CMAKE_CURRENT_BINARY_DIR}/frontend_shots)
         else()
             message(STATUS "BISR: SDL3 not found - skipping the SDL frontend link check")
         endif()
@@ -72,9 +128,20 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
 endif()
 
 # ---- Save-file round trip through the ARM7 card replacement (no ROM)
-add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c)
+add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c
+               ${BISR_RT}/bisr_io.c)
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
+
+# ---- BISR: ARM7 sound driver with synthetic sequences (pitch, LFO, portamento, queue)
+add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c)
+bisr_port_c_options(bis_test_sound)
+add_test(NAME port_sound COMMAND bis_test_sound)
+
+# ---- BISR 0.2.7: sound driver with random synthetic input (robustness; see the file header)
+add_executable(bis_test_sound_fuzz ${BISR_PORT_DIR}/test/test_sound_fuzz.c ${BISR_RT}/sound.c)
+bisr_port_c_options(bis_test_sound_fuzz)
+add_test(NAME port_sound_fuzz COMMAND bis_test_sound_fuzz 200)
 
 # ---- BISR: text speed flag logic (clMesWin::advanceText hook)
 add_executable(bis_test_text_speed ${BISR_PORT_DIR}/test/test_text_speed.c ${BISR_RT}/text_speed.c)
@@ -85,3 +152,9 @@ add_test(NAME port_text_speed COMMAND bis_test_text_speed)
 add_executable(bis_test_restart ${BISR_PORT_DIR}/test/test_restart.c ${BISR_RT}/restart.c)
 bisr_port_c_options(bis_test_restart)
 add_test(NAME port_restart COMMAND bis_test_restart)
+
+# ---- BISR: ROM check for alternate dumps (rom_check.py, setup_game.verify_modules)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME port_rom_check COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/test_rom_check.py)
+endif()

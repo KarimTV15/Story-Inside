@@ -1,5 +1,5 @@
 {
-  "comment": "Build tools bundled into BISR-Windows-x64.zip. Pinned versions from the projects' official download locations; every download is checked against sha256 before use. Hashes were recorded from the official files on 2026-12-03.",
+  "comment": "Build tools for BISR-Windows-x64.zip (all but those with bundle=false are bundled). Pinned versions from the projects' official download locations; every download is checked against sha256 before use. Hashes were recorded from the official files on 2026-12-03.",
   "tools": [
     {
       "name": "dsd",
@@ -28,6 +28,8 @@
       "url": "https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe",
       "sha256": "54c2bb9962e8a30c8270e34c5efc3d5fee579f53087fa7d435b95fbba2af7b2b",
       "kind": "7z",
+      "bundle": false,
+      "bundle_comment": "BISR 0.2.6: not put into BISR-Windows-x64.zip. BISR.exe downloads this exact file on the first build (src/launcher core.h kDevkit, same URL and SHA-256), so the package does not redistribute GPL-licensed binaries. CI fetches it only to test the package.",
       "extract": {
         "w64devkit/": "tools/w64devkit/"
       },

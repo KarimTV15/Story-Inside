@@ -48,6 +48,8 @@ typedef enum {
     SCREEN_HORIZONTAL = 1,   /* side by side, 512x192 */
     SCREEN_TOP_ONLY = 2,     /* one screen, 256x192 */
     SCREEN_BOTTOM_ONLY = 3,
+    SCREEN_IMMERSIVE = 4,    /* BISR: main screen large in a 16:9 frame, backdrop, secondary as overlay */
+    SCREEN_MAIN_OVERLAY = 5, /* BISR: main screen large (black bars), secondary always as overlay */
 } ScreenLayout;
 
 typedef struct ScreenGeometry {
@@ -67,3 +69,81 @@ int screen_touch(const ScreenGeometry *g, float lx, float ly, int clamp, int *x,
  * Moves (*cx, *cy) by the stick, at most `speed` pixels per frame, clamped
  * to the bottom screen. */
 void input_map_cursor_step(const PadState *p, float speed, float *cx, float *cy);
+
+/* ---------------------------------------------------------------- BISR: view (window pixels)
+ * Where each DS screen goes in the output, for every layout. Pure arithmetic (unit-tested);
+ * the SDL frontend only draws the rectangles. */
+typedef struct ViewRect { float x, y, w, h; } ViewRect;
+
+typedef enum { OVERLAY_BOTTOM_RIGHT = 0, OVERLAY_BOTTOM_LEFT = 1, OVERLAY_TOP_RIGHT = 2,
+               OVERLAY_TOP_LEFT = 3 } OverlayPos;
+
+typedef struct ViewOptions {
+    ScreenLayout layout;
+    int swap;              /* exchange the screens (F10) */
+    int integer;           /* whole-number scaling of the main screen(s) */
+    int main_is_top;       /* immersive: the game's main engine shows on the top screen */
+    float overlay_size;    /* secondary screen height as a fraction of the output height */
+    OverlayPos overlay_pos;
+    float overlay_opacity; /* 0.2..1 */
+    int overlay_visible;   /* immersive: secondary screen shown (overlay layouts force it) */
+    int backdrop;          /* immersive: blurred main screen behind the bars */
+} ViewOptions;
+
+typedef struct View {
+    ViewRect top, bottom;
+    int show_top, show_bottom;
+    float top_alpha, bottom_alpha;
+    int bottom_drawn_last;     /* draw order: the overlay is drawn last */
+    int backdrop;              /* draw a blurred copy of the main screen first */
+    int backdrop_from_top;
+    ViewRect backdrop_rect;    /* may extend beyond the output (cropped, not stretched) */
+} View;
+
+void view_compute(const ViewOptions *o, float out_w, float out_h, View *v);
+/* Output pixel -> bottom-screen touch pixel. clamp: positions outside are pulled onto the
+ * edge (dragging). Returns 0 if the bottom screen is not visible or the point is off it. */
+int view_touch(const View *v, float x, float y, int clamp, int *tx, int *ty);
+/* Window size for a layout at a scale (immersive layouts: 640x360 per step, i.e. 16:9). */
+void view_window_size(ScreenLayout layout, int scale, int *w, int *h);
+
+/* ---------------------------------------------------------------- BISR: virtual stylus
+ * The touch screen played with a controller. The result is fed into the same ARM7 touch
+ * emulation as the mouse (arm7_spi.c), i.e. the game's own TP_* auto-sampling path.
+ *
+ *   right stick          moves the stylus cursor (always)
+ *   R3 (press stick)     stylus mode on/off. In stylus mode:
+ *     left stick         moves the cursor instead of walking
+ *     A (south)          touch while held (drag/draw by moving while holding)
+ *     LB / RT            touch while held (alternative)
+ *     X (west)           rapid tapping while held          (touch assist)
+ *     Y (north)          draws circles around the cursor   (touch assist)
+ *   The buttons used by the stylus are removed from the pad state, so they do not also
+ *   press DS buttons. The d-pad, B, R, Start and Select keep working as DS buttons. */
+typedef struct StylusOptions {
+    float speed;          /* pixels per frame at full stick deflection (default 4) */
+    float curve;          /* response exponent, 1 = linear, 2 = fine control near centre */
+    int assists;          /* rapid tap and circle on X/Y */
+    int tap_period;       /* frames per tap (down half, up half), default 6 */
+    float circle_radius;  /* pixels, default 28 */
+    int circle_frames;    /* frames per revolution, default 24 */
+} StylusOptions;
+
+typedef struct Stylus {
+    float x, y;           /* cursor on the bottom screen (0..255, 0..191) */
+    int mode;             /* stylus mode */
+    uint32_t prev_buttons;
+    int touch;            /* output: pen down */
+    int tx, ty;           /* output: touch point */
+    int moved;            /* output: cursor moved this frame */
+    uint32_t tap_count, circle_count;
+} Stylus;
+
+void stylus_defaults(StylusOptions *o);
+void stylus_init(Stylus *s);
+/* One frame. Consumes the stylus buttons/stick from *p in stylus mode. */
+void stylus_update(Stylus *s, PadState *p, const StylusOptions *o);
+
+/* HW_BUTTON_XY_BUF value as the NitroSDK ARM7 writes it: X/Y in bits 10/11 (active-low),
+ * nothing in bits 0-9 (the game ORs this word with KEYINPUT). Touch never appears here. */
+uint16_t input_map_xy_buffer(uint16_t xy);

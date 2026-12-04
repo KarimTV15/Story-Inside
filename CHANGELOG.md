@@ -2,6 +2,211 @@
 
 ## [Unreleased]
 
+### Added / fixed (develop) - 0.2.7-preview "robustness and test harness" (untested in game)
+- **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
+  test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:
+  - sample data was read past the end of main memory when a wave's length reached beyond
+    it (the mixer reads through one host pointer; main RAM is a mirrored 4 MiB array).
+    Channels are now limited to the bytes that are really there;
+  - 8-bit PCM samples were converted with a left shift of a negative value, and sequence
+    variable shifts (0xB5) by 16 bits or more were undefined behaviour in C;
+  - tempo × tempo ratio could overflow; SKIP_SEQ had no upper bound;
+  - a tied note could retune a stream channel that had taken over its channel;
+  - an unusable wave (missing, or format above 2) stopped the note that held the channel
+    it was going to use;
+  - notes of a stopped sequence took over the volume, pan and mute of whatever new
+    sequence reused their track slot (e.g. were cut off). They now keep fading with their
+    own values, as in SSEQPlayer.
+- **Sound accuracy** (`sound.c`), second comparison with SSEQPlayer and DeSmuME
+  (`docs/AUDIO.md`): volume 1 is now very quiet instead of silent; pitch bend rounds
+  down like the driver (negative bends were up to 1/64 semitone sharp); channel volume
+  uses the DS hardware's 7-bit steps and divider (≤ 0.12 dB difference above -24 dB,
+  coarser like the DS for very quiet notes). Three new synthetic checks fail on the
+  0.2.6 code.
+- **Whole-application test without a ROM** (`port_whole_app`, `port_whole_app_immersive`,
+  `test/romfree/harness_main.c`): the complete windowed runtime is built with a synthetic
+  stand-in for the game (no game code or data) and run with SDL's offscreen video and dummy
+  audio drivers. It checks start-up, a tone through the sound driver to the audio device
+  (exact sample count, no underruns), the rendered colours of both screens in a screenshot,
+  two virtual controllers (input reaches the emulated KEYINPUT register within 1 frame;
+  unplugging releases held buttons), F8/F9/F10/F11, six window sizes down to 1×1,
+  minimise/restore, a mouse touch, frame pacing over 500 frames, and that closing the window
+  ends the program normally. This proves nothing about the game itself.
+- **Frontend**: closing the window now shuts down the sound device, controllers and window
+  properly instead of leaving that to the operating system; the very first sound frame was
+  counted as an underrun on every start; a controller reported twice by SDL is opened only
+  once; a fifth controller connected while four were in use is taken over when one of them
+  is unplugged (it was ignored until reconnected); new `frontend_get_stats()` (totals for tests and diagnostics).
+- **Saves are written sooner**: the save file is now written 10 frames (~170 ms) after the
+  game's last write to its save memory, instead of at the next 2-second mark, so closing,
+  crashing or killing the program right after saving in game loses nothing; a game that
+  writes continuously still gets its file written every 2 s (unit-tested; untested in game).
+- **Saves**: if the save file has the wrong size and a complete temporary file from an
+  interrupted later save exists, the complete one is used (a short save without one is
+  still loaded and reported in game.log). New crash test: a process saving in a loop is
+  killed 200 times at random moments; the save is always one complete version (a
+  deliberately non-atomic writer fails it with 53 torn saves). POSIX only.
+- **CI**: new job *Linux sanitizers* runs every test with AddressSanitizer,
+  UndefinedBehaviorSanitizer and leak detection (`-DBISR_SANITIZE=ON`).
+- **Docs**: `docs/TESTING.md` (what each automated test covers, simulated tests versus
+  real gameplay tests); provenance of the sound references read for 0.2.7.
+- Build format 7: builds from 0.2.6 must be rebuilt (sound driver and save changes).
+
+### Added / fixed (develop) - 0.2.6-preview "sound, compiler download, legal" (untested in game)
+- **Echo**: investigated, not added. The game never starts the DS capture units
+  that make echo/reverb (`SND_SetupCapture` is not in its code; only NitroSystem's
+  capture init/stop helpers are linked). An invented delay would be less faithful.
+  Evidence in `docs/AUDIO.md`.
+- **Sound effects corrected** (`sound.c`, BISR: comments), checked against the
+  independent SSEQPlayer: pan modulation was 64 times too weak; pitch sweep (0xE3)
+  now switches portamento on and does nothing while portamento is off; portamento
+  with time 0 is counted in sequence ticks; tied notes restart the LFO and
+  recompute the sweep; total volume is clamped at full volume (tremolo could make
+  notes louder). Master volume (driver command 23, used by the game in microphone
+  scenes) is now applied. Six new synthetic tests fail on the 0.2.5 code.
+- **Sound output** (`frontend_sdl.c`): sound fades in over 2 ms after a gap
+  (underrun, fast forward, dropped frames), so gaps no longer click. F8 shows a
+  second line: queued sound and buffer use, estimated delay, underruns, dropped
+  frames, clipped samples, or the audio error. The device's rate and buffer size
+  are logged.
+- **Compiler is downloaded, not bundled**: `BISR-Windows-x64.zip` no longer
+  contains w64devkit (GCC, binutils). On the first build BISR.exe asks, downloads
+  the pinned w64devkit 2.11.0 from its official GitHub release, checks SHA-256
+  and unpacks it into its data folder (`BISR.exe --fetch-toolchain` does the same
+  without a window). The package is ~69 MB smaller. Reason: `docs/LEGAL.md`.
+- **Fixed**: building the game failed in folders whose path contains a space
+  (e.g. `C:\Users\First Last`): `gen_ninja.py` quoted `$in`/`$out`, which Ninja
+  already quotes. `gen_ninja.py` also always used the bundled compiler path
+  (new `--gcc`; `setup_game.py --devkit`).
+- **Launcher**: settings have their own *Sound* page.
+- **Legal**: OpenSSL licence added to the package (OpenSSL is part of the
+  bundled Python); package contents table in `THIRD_PARTY_NOTICES.md`; envelope
+  table provenance documented in `docs/CODE_PROVENANCE.md`.
+- **CI**: screenshots of the launcher and three settings pages.
+- **CI**: the packaged BISR.exe is built with the pinned, hash-checked w64devkit
+  2.11.0 (GCC 16.2.0) and Ninja 1.13.2 instead of MSYS2's current GCC, so the
+  package can be rebuilt with the same compiler.
+- Build format 6: builds from 0.2.5 must be rebuilt (corrected sound).
+
+### Added / fixed (develop) - 0.2.5-preview "stability and release preparation" (untested in game)
+- **Crash-safe saves** (`bisr_io.c`, new): the save is written to `bis.sav.tmp`,
+  flushed to disk (`fsync` / `_commit`) and then swapped in with one rename
+  (`MoveFileExW` with write-through on Windows). A failed write keeps the save
+  marked dirty and is reported once instead of being lost silently. If `bis.sav`
+  is missing but a complete `.tmp` exists (crash during the very first save), it
+  is used.
+- **Non-ASCII paths on Windows**: ROM, save and install folders whose path has
+  characters outside the ANSI code page (e.g. Cyrillic or Japanese user names)
+  could not be opened. The runtime now reads its command line as UTF-16 and opens
+  files with the wide-character APIs; the soft-reset restart uses `_wexecv`.
+- **Input**: a mouse touch or held stylus button no longer stays "pressed" when the
+  window loses focus; unplugging the last controller resets stylus mode.
+- **Sound**: modulation (vibrato, tremolo, pan LFO; SSEQ 0xCA-0xCD, 0xE0),
+  portamento (0xC9, 0xCE, 0xCF) and pitch sweep (0xE3) are now played; they were
+  parsed and ignored before. New *Sound interpolation* setting (Original (DS) /
+  Smooth). VSync is switched off on monitors slower than 59.5 Hz (caused an
+  underrun every frame). Clipped samples are counted (F8 display, game.log).
+  Details: `docs/AUDIO.md`.
+- **Build**: the headless build (`run_boot.bat`) failed to compile because two
+  includes were inside `#ifdef PLATFORM_SDL`; implicit function declarations are
+  now errors in all CMake builds, and `-w` was removed from the link checks (it
+  hid them). The frontend test uses SDL's dummy video driver on macOS (it failed
+  there since 0.2.4).
+- **Package**: `BISR-Windows-x64.zip` now also contains `README.txt`,
+  `VERSION.txt` (version, commit), `CHANGELOG.txt`, `SOURCES.txt` (source
+  locations of the bundled tools), `SHA256SUMS.txt`, `licenses/LEGAL.md` and
+  `licenses/CODE_PROVENANCE.md`; the version comes from the launcher source
+  instead of a fixed string in CI. The zip is reproducible: fixed file order,
+  timestamps (commit time or `SOURCE_DATE_EPOCH`) and attributes, and BISR.exe is
+  linked without a build timestamp (`--no-insert-timestamp`, MSVC `/Brepro`).
+  Checked locally (two packagings and two clean MinGW builds are byte-identical); CI
+  uses MSYS2's current GCC, so builds made with a newer compiler differ.
+- **Docs**: README rewritten; `docs/LEGAL.md`, `docs/CODE_PROVENANCE.md`,
+  `docs/AUDIO.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue and PR templates.
+- Build format 5: builds from 0.2.4 must be rebuilt.
+- Tests: `port_sound` (new, synthetic sound bank: pitch, vibrato, delay, tremolo,
+  portamento, sweep, interpolation, clip counter, queue; the effect tests fail on
+  the 0.2.4 `sound.c`), atomic save and recovery with a non-ASCII file name,
+  focus loss and controller unplug. All tests also pass under AddressSanitizer
+  and UndefinedBehaviorSanitizer (Linux).
+- BISR: `port/` changes: `bisr_io.c/.h` (new), `arm7_hle.c`, `card.c`,
+  `boot_test.c`, `restart.c`, `frontend_sdl.c`, `sound.c/.h`, build scripts.
+
+### Added (develop) - 0.2.4-preview "PC experience" (untested in game)
+- **Touch screen with a controller** (virtual stylus, `input_map.c` `stylus_update`):
+  R3 toggles stylus mode; left/right stick move the cursor (speed and fine
+  response configurable), A/LB/RT touch while held (tap, hold, drag), X rapid
+  tapping, Y circles. Feeds the same ARM7 touch emulation as the mouse; no game
+  memory is written. Mini-game auto-complete/skip not implemented (reason in
+  `docs/PC_EXPERIENCE.md`).
+- **Immersive 16:9** (new default layout for new installs): main screen large,
+  follows the game's main engine (POWCNT1 bit 15, 10-frame hysteresis), second
+  screen as overlay (auto/always/never, F9, corner, size, opacity), blurred
+  backdrop of the main screen instead of black bars. Also "Main + overlay".
+  All layouts are now placed in output pixels (`view_compute`); mouse touches
+  work on the overlay. True widescreen 3D investigated: not feasible (2D layers
+  are 256 px wide); see docs.
+- **Timing audit**: game logic is frame-counted; the simulation stays at
+  59.83 Hz on purpose. FPS display (F8) now shows game Hz, drawn fps, frame
+  time, sound underruns and the monitor refresh rate.
+- F12 screenshot; on-screen hints (stylus mode, microphone).
+- Launcher: settings window split into pages General / Display /
+  Touchscreen & Accessibility; new options passed to the game.
+- Build format 4: builds from 0.2.3 must be rebuilt.
+- Fixed: `frontend_init` now resets per-run display/touch state (matters after a
+  soft reset); found by the new test.
+- Tests: `port_frontend_sdl` runs the real SDL frontend with the offscreen video
+  driver and an SDL virtual gamepad (controller, stylus, the 0.2.2 "Up" bug,
+  layout pixel checks, screenshots); new unit tests for views, stylus and the
+  XY word; launcher settings tests.
+- BISR: `port/` changes: `input_map.c/.h`, `frontend_sdl.c`, `frontend.h`,
+  `boot_test.c` (options, main-screen report, XY word helper),
+  `input_map.c` now also in the headless build (`run_boot.bat`, cmake).
+
+### Fixed / added (develop) - 0.2.3-preview (after the first play test)
+- **Up did not work** (keyboard and controller): the runtime wrote a "pen up"
+  flag into bit 6 of `HW_BUTTON_XY_BUF`, which the game ORs with KEYINPUT, so Up
+  always read as released, and while the touch screen was held Up read as
+  pressed. The word now holds only X/Y (and the lid bit) as the NitroSDK ARM7
+  writes it (`pad_xyButton.c`). Bug introduced by BISR in `beb64c8`.
+- Touch: the first touches are logged to `game.log` with the game's own touch
+  buffer (`samplingBufs`, 0x0205bac4) for diagnosis.
+- Settings: **Language** (English, French, German, Italian, Spanish; written to
+  the firmware user settings the game reads with `OS_GetOwnerInfo`), **VSync**,
+  **Show FPS**, **Sound buffer** (85-270 ms). After the sound runs dry it restarts
+  with a short silence instead of crackling on every frame.
+- Build format 3: builds made before 0.2.3 must be rebuilt (the game program
+  needs the new options).
+
+### Fixed (develop) - 0.2.2-preview
+- 0.2.1 wrote `bisr_build.json` without `rom_sha1` and `profile` (a code comment
+  hid them), so every build was reported as "belongs to a different ROM". The
+  fields now come from `setup_game.build_info()`, which is unit-tested.
+
+### Fixed (develop) - game did not start from BISR.exe (0.2.1-preview)
+- The game program reads its data files from the ROM while it runs and looked
+  only for `<build>/orig/baserom.nds`, which the BISR build never creates, so it
+  exited at once with code 2. The runtime now takes `--rom <file>` (or `BIS_ROM`),
+  the launcher passes the selected ROM, and a ROM that cannot be read gives exit
+  code 4 with a message instead of 2 (= wrong arguments).
+- Builds made by 0.2.0 (`bisr_build.json` format 1) are reported as needing
+  BUILD GAME again instead of being offered for PLAY.
+- After a failed start the launcher log shows the last lines of `game.log`.
+
+### Added (develop) - alternate European dumps
+- A CLJP revision 0, full-size ROM with a different SHA-1 is now shown as
+  ALTERNATE DUMP - CODE CHECKED DURING BUILD instead of being rejected. It is not
+  treated as supported: `setup_game.py` extracts it, runs `dsd init` and compares
+  every code module hash (main, ITCM, DTCM, 141 overlays) with
+  `port/config/eur`; the build continues only if all 144 match (else exit 5 with
+  the list of differing modules). `bisr_build.json` records `verification`.
+- Secure area (encrypted/decrypted) and padding detection in the launcher and
+  `bisr-rominfo`. An encrypted secure area needs the player's own ARM7 BIOS:
+  BISR.exe asks for it, `setup_game.py --arm7-bios` passes it to
+  `dsd rom extract --arm7-bios` (exit 4 if missing or unusable). Never bundled.
+- `port/recomp/rom_check.py` (BISR) with unit tests (`port_rom_check`), smoke
+  test step 6 (encrypted synthetic dump asks for the BIOS).
+
 ### Added (develop) - Windows app
 - `BISR.exe` (Win32, no runtime dependencies): select ROM (file dialog or drag
   and drop), identification (title, game code, region, revision, size, SHA-1,

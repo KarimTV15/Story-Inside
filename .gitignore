@@ -87,3 +87,11 @@ references/*/
 /dist/
 /pkgtools/
 /tool-cache/
+__pycache__/
+*.pyc
+
+# Runtime screenshots (F12, BMP of game frames) and OS clutter
+*.bmp
+.DS_Store
+Thumbs.db
+desktop.ini

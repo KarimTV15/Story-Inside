@@ -40,6 +40,8 @@
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
+#include "input_map.h"   /* BISR: input_map_xy_buffer (also headless) */
+#include "bisr_io.h"     /* BISR: UTF-8 paths, atomic save (also headless) */
 #ifdef PLATFORM_SDL
 #include "frontend.h"
 #endif
@@ -1033,7 +1035,7 @@ static void script_apply(void) {
 static void vblank(CPU *c) {
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
-    if (frames % 120 == 0) arm7_flush_save();   /* geänderten Spielstand regelmäßig sichern (nur mit --save) */
+    arm7_save_vblank();   /* BISR 0.2.7: Spielstand kurz nach dem Schreiben sichern (nur mit --save) */
     {   /* Fehlersuche: BIS_PROFILE_FROM=frame zählt "Häufigste" erst ab diesem Frame */
         static long long prof_from = -2;
         if (prof_from == -2) prof_from = getenv("BIS_PROFILE_FROM") ? atoll(getenv("BIS_PROFILE_FROM")) : -1;
@@ -1063,12 +1065,24 @@ static void vblank(CPU *c) {
         platform_inhibit_irq++;
         render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
         render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
+        frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
         frontend_present(top, bottom);
         if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
         {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
             HostInput hi;
             frontend_host_input(&hi);
             arm7_spi_set_input(&hi);
+            /* BISR: the first touches go to the log with what the game's touch buffer holds
+             * (samplingBufs, 0x0205bac4 in EUR per mlbis-decomp), to diagnose touch problems */
+            static int was_down, logged;
+            if (hi.touch_down != was_down && logged < 12) {
+                const uint8_t *b = ptr(0x0205bac4u);
+                fprintf(stderr, "  [touch] %s x=%d y=%d auto=%d game buffer %02x%02x %02x%02x %02x%02x %02x%02x\n",
+                        hi.touch_down ? "down" : "up", hi.touch_x, hi.touch_y, arm7_spi_tp_auto_active(),
+                        b[1], b[0], b[3], b[2], b[5], b[4], b[7], b[6]);
+                logged++;
+            }
+            was_down = hi.touch_down;
         }
         frontend_pace();
         platform_inhibit_irq--;
@@ -1082,8 +1096,11 @@ static void vblank(CPU *c) {
      * kein Debug-Knopf, Stift nicht unten, Klappe offen) */
     {
         uint8_t *xy = ptr(HW_BUTTON_XY_BUF);
-        /* BISR: Bit 6 = Stift unten (0 = gedrückt, 1 = oben, wie auf der Hardware) */
-        uint16_t xyv = (uint16_t)((keys_xy & ~0x0040u) | (arm7_spi_input()->touch_down ? 0 : 0x0040u));
+        /* BISR: only X/Y (bits 10/11), Debug (13) and the lid (15) belong here, exactly as
+         * the NitroSDK ARM7 writes it (pad_xyButton.c). The game reads KEYINPUT | this word,
+         * so any bit 0-9 here hides a button: an earlier BISR "pen up" bit 6 blocked Up,
+         * and while touching it reported Up as held. */
+        uint16_t xyv = input_map_xy_buffer(keys_xy);   /* unit-tested in test_input_map.c */
         xy[0] = (uint8_t)xyv; xy[1] = (uint8_t)(xyv >> 8);
         /* ARM7-Ersatz: VBlank-Zähler im Systembereich (0x027FFC3C). Die Frame-Funktion
          * 0x01ff8d18 ruft daraus pro vergangenem Frame die Sound-Verwaltung (NNS) auf. */
@@ -1242,7 +1259,7 @@ void rc_mcr(CPU *c, int a, int b, int d, int e, uint32_t v) {
 static long load_file(const char *dir, const char *name, uint8_t *dst, long max) {
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
-    FILE *f = fopen(path, "rb");
+    FILE *f = bisr_fopen(path, "rb");   /* BISR: UTF-8 path on Windows */
     if (!f) { fprintf(stderr, "Kann %s nicht oeffnen\n", path); exit(2); }
     long n = (long)fread(dst, 1, (size_t)max, f);
     fclose(f);
@@ -1252,7 +1269,7 @@ static long load_file(const char *dir, const char *name, uint8_t *dst, long max)
 static void load_overlays(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/arm9_overlays/overlays.yaml", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = bisr_fopen(path, "r");
     if (!f) return;
     char line[256];
     int id = -1;
@@ -1458,6 +1475,8 @@ static void boot_entry(CPU *c, void *arg) {
  *   --no-save             BISR: ohne Spielstand-Datei (Fenster-Version speichert sonst
  *                         standardmaessig nach <extract>/../../saves/bis.sav) */
 static int no_save;
+static const char *rom_override;   /* BISR: --rom, the player's ROM where it is (no copy needed) */
+static int language_opt = -1;      /* BISR: --language, firmware language code (1 = English ...) */
 static void set_option_env(const char *name, const char *value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -1472,11 +1491,7 @@ static void make_parent_dir(const char *path) {
         if (*p != '/' && *p != '\\') continue;
         char keep = *p;
         *p = 0;
-#ifdef _WIN32
-        _mkdir(buf);
-#else
-        mkdir(buf, 0755);
-#endif
+        bisr_mkdir(buf);   /* BISR: UTF-8 path on Windows */
         *p = keep;
     }
 }
@@ -1495,9 +1510,29 @@ static int take_options(int argc, char **argv) {
         if (!strcmp(a, "--pad-layout") && i + 1 < argc) { set_option_env("BIS_PAD_LAYOUT", argv[++i]); continue; }
         if (!strcmp(a, "--text-speed") && i + 1 < argc) { set_option_env("BIS_TEXT_SPEED", argv[++i]); continue; }
         if (!strcmp(a, "--layout") && i + 1 < argc) { set_option_env("BIS_LAYOUT", argv[++i]); continue; }
+        if (!strcmp(a, "--audio-buffer") && i + 1 < argc) { set_option_env("BIS_AUDIO_BUFFER", argv[++i]); continue; }
+        if (!strcmp(a, "--vsync")) { set_option_env("BIS_VSYNC", "1"); continue; }
+        if (!strcmp(a, "--hide-fps")) { set_option_env("BIS_SHOW_FPS", "0"); continue; }
         if (!strcmp(a, "--swap-screens")) { set_option_env("BIS_SWAP", "1"); continue; }
         if (!strcmp(a, "--integer-scale")) { set_option_env("BIS_INTEGER", "1"); continue; }
+        /* BISR 0.2.4: immersive 16:9 and controller stylus (read in frontend_sdl.c) */
+        {
+            static const char *const map[][2] = {
+                {"--overlay", "BIS_OVERLAY"}, {"--overlay-pos", "BIS_OVERLAY_POS"},
+                {"--overlay-size", "BIS_OVERLAY_SIZE"}, {"--overlay-opacity", "BIS_OVERLAY_OPACITY"},
+                {"--backdrop", "BIS_BACKDROP"}, {"--stylus-speed", "BIS_STYLUS_SPEED"},
+                {"--stylus-precise", "BIS_STYLUS_PRECISE"}, {"--touch-assist", "BIS_TOUCH_ASSIST"},
+                {"--cursor", "BIS_CURSOR"}, {"--hints", "BIS_HINTS"},
+                {"--audio-interp", "BIS_AUDIO_INTERP"},   /* BISR 0.2.5, read in sound.c */
+            };
+            int hit = 0;
+            for (unsigned k = 0; k < sizeof map / sizeof map[0]; k++)
+                if (!strcmp(a, map[k][0]) && i + 1 < argc) { set_option_env(map[k][1], argv[++i]); hit = 1; break; }
+            if (hit) continue;
+        }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
+        if (!strcmp(a, "--rom") && i + 1 < argc) { rom_override = argv[++i]; continue; }
+        if (!strcmp(a, "--language") && i + 1 < argc) { language_opt = arm7_spi_language_code(argv[++i]); continue; }
         if (!strcmp(a, "--save") && i + 1 < argc) { make_parent_dir(argv[i + 1]); arm7_set_save_path(argv[++i]); continue; }
         argv[out++] = argv[i];
     }
@@ -1505,6 +1540,7 @@ static int take_options(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    bisr_utf8_args(&argc, &argv);   /* BISR: Windows paths outside the ANSI code page */
     restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;
@@ -1516,7 +1552,7 @@ int main(int argc, char **argv) {
     profile_calls = getenv("BIS_NOPROFILE") == NULL;
 #endif
     if (argc < 2) {
-        fprintf(stderr, "Aufruf: %s <extract/eur> [frames] [budget_mio]\n", argv[0]);
+        fprintf(stderr, "Aufruf: %s <extract/eur> [--rom <rom.nds>] [frames] [budget_mio]\n", argv[0]);
         return 2;
     }
     const char *dir = argv[1];
@@ -1574,9 +1610,17 @@ int main(int argc, char **argv) {
 
     /* Was die Firmware vor dem Spielstart macht: ROM-Header nach 0x027FFE00,
      * Chip-ID der Karte, Boot-Typ "normales Modul" */
+    /* BISR: the game reads its data files from the cartridge while it runs, so the ROM is
+     * needed at run time. --rom (or BIS_ROM) names it; otherwise upstream's orig/baserom.nds.
+     * Exit code 4 (not 2, which means "wrong arguments") so a launcher can say what is wrong. */
     char rom_path[1024];
-    snprintf(rom_path, sizeof rom_path, "%s/../../orig/baserom.nds", dir);
-    if (!card_load_rom(rom_path)) return 2;
+    if (!rom_override) rom_override = getenv("BIS_ROM");
+    if (rom_override) snprintf(rom_path, sizeof rom_path, "%s", rom_override);
+    else snprintf(rom_path, sizeof rom_path, "%s/../../orig/baserom.nds", dir);
+    if (!card_load_rom(rom_path)) {
+        fprintf(stderr, "BISR: cannot read the ROM %s (pass it with --rom <file.nds>)\n", rom_path);
+        return 4;
+    }
     for (uint32_t i = 0; i < 0x170; i++) wr8(0x027ffe00u + i, card_rom()[i]);
     wr32(0x027ff800u, card_chip_id());
     wr32(0x027ffc00u, card_chip_id());
@@ -1599,9 +1643,10 @@ int main(int argc, char **argv) {
     wr32(0x027ffc00u + 0x388 + 4, 0xffffffffu);
     HLE(SIMULIERT, "ARM7: alle PXI-Kanaele als bereit gemeldet (ohne echte Gegenstelle)");
     set_io16(0x130, 0x03ff);
-    wr16(HW_BUTTON_XY_BUF, keys_xy | 0x0040u);   /* BISR: Stift oben */
+    wr16(HW_BUTTON_XY_BUF, input_map_xy_buffer(keys_xy));   /* BISR: X/Y not pressed (active-low), no other bits */
     arm7_spi_reset();
-    arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */   /* X/Y nicht gedrückt (aktiv-niedrig) */
+    arm7_spi_init_firmware();   /* BISR: Touch-Kalibrierung in den Benutzereinstellungen */
+    if (language_opt >= 0) arm7_spi_set_language(language_opt);   /* BISR: --language */
     script_load();
 
     printf("Funktionen: %u, Frame-Limit %llu, Budget %llu Mio. Speicherzugriffe\n",
@@ -1632,6 +1677,8 @@ int main(int argc, char **argv) {
     /* Nur beim echten Spielen (kein Frame-Limit) und nur bei einem Fehler offen lassen;
      * Testläufe mit Frame-Limit sollen sich selbst beenden. */
     if (!frame_limit && strcmp(stop_reason, "Fenster geschlossen") != 0) frontend_wait_close(stop_reason);
+    else frontend_shutdown();   /* BISR 0.2.7: close the sound device, controllers and window properly */
+    printf("BISR: normal exit\n");
 #endif
     return 0;
 }

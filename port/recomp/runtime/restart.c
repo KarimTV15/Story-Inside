@@ -24,6 +24,7 @@ void restart_remember_args(int argc, char **argv) {
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <process.h>
+#include <wchar.h>
 
 /* The CRT joins _execv arguments with spaces and no quoting: quote them
  * ourselves (rules of CommandLineToArgvW). */
@@ -60,6 +61,27 @@ void restart_self(void) {
     char **args = restart_command_args(&exe);
     if (!args) { fprintf(stderr, "Neustart nicht moeglich\n"); return; }
     fflush(NULL);
+    /* BISR: arguments are UTF-8 (bisr_utf8_args); _execv would pass them through the ANSI
+     * code page and break paths with other characters, so use the wide version. */
+    static wchar_t *wargs[MAX_ARGS + 1];
+    static wchar_t wexe[MAX_PATH];
+    int ok = GetModuleFileNameW(NULL, wexe, MAX_PATH) > 0;
+    for (int i = 0; ok && args[i]; i++) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, i == 0 ? "" : args[i], -1, NULL, 0);
+        wargs[i] = n > 0 ? malloc((size_t)n * sizeof(wchar_t)) : NULL;
+        if (!wargs[i]) { ok = 0; break; }
+        MultiByteToWideChar(CP_UTF8, 0, i == 0 ? "" : args[i], -1, wargs[i], n);
+        wargs[i + 1] = NULL;
+    }
+    if (ok) {
+        /* argv[0]: the quoted executable path in wide characters */
+        size_t len = wcslen(wexe);
+        wchar_t *q = malloc((len + 3) * sizeof(wchar_t));
+        if (q) { q[0] = L'"'; wmemcpy(q + 1, wexe, len); q[len + 1] = L'"'; q[len + 2] = 0; free(wargs[0]); wargs[0] = q; }
+        _wexecv(wexe, (const wchar_t *const *)wargs);
+        perror("Neustart (_wexecv)");
+        return;
+    }
     _execv(exe, (const char *const *)args);
     perror("Neustart (_execv)");
 }

@@ -12,6 +12,7 @@ typedef struct HostInput {
 } HostInput;
 
 /* System work area addresses used here (NitroSDK OSSystemWork at 0x027FFC00). */
+#define SPI_NVRAM_OPTION_ADDR 0x027ffce4u   /* nvramUserInfo + 0x64: NVRAMConfigOption (language bits 0-2) */
 #define SPI_TP_CALIB_ADDR     0x027ffcd8u   /* nvramUserInfo (0x027FFC80) + 0x58 */
 #define SPI_MIC_LAST_ADDR     0x027fff90u   /* mic_last_address */
 #define SPI_MIC_SAMPLE_DATA   0x027fff94u   /* mic_sampling_data */
@@ -20,6 +21,9 @@ typedef struct HostInput {
 void arm7_spi_reset(void);
 /* Writes the firmware touch calibration the game reads with TP_GetUserInfo. */
 void arm7_spi_init_firmware(void);
+/* BISR: "english", "french", "german", "italian", "spanish" or "1".."5" -> code, else -1 */
+int arm7_spi_language_code(const char *name);
+void arm7_spi_set_language(int code);   /* writes the firmware language the game reads */
 void arm7_spi_set_input(const HostInput *in);
 const HostInput *arm7_spi_input(void);
 

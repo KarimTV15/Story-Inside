@@ -62,9 +62,19 @@ TEST_CASE("profiles: USA is identified but not playable, even with its reference
     CHECK(other.region == "USA");
 }
 
-TEST_CASE("profiles: European header with wrong hash, revision or size is not supported") {
+TEST_CASE("profiles: European header with a different SHA-1 is an ALTERNATE DUMP, never SUPPORTED") {
     auto h = header("CLJP", 0);
-    CHECK(identify(&h, kFull, kZero).status == RomStatus::IdentifiedUnsupported);
+    auto id = identify(&h, kFull, kZero);
+    CHECK(id.status == RomStatus::AlternateDump);
+    REQUIRE(id.profile != nullptr);
+    CHECK(id.profile->id == "eur");
+    CHECK(id.reason.find("SHA-1 differs") != std::string::npos);
+    CHECK(id.reason.find("code module") != std::string::npos);
+    CHECK(std::string(to_string(RomStatus::AlternateDump)) == "ALTERNATE DUMP - CODE CHECKED DURING BUILD");
+}
+
+TEST_CASE("profiles: European header with wrong revision or size is not supported") {
+    auto h = header("CLJP", 0);
     CHECK(identify(&h, kFull / 2, kZero).status == RomStatus::IdentifiedUnsupported);
     auto r1 = header("CLJP", 1);
     CHECK(identify(&r1, kFull, kZero).status == RomStatus::IdentifiedUnsupported);
@@ -102,6 +112,42 @@ TEST_CASE("profiles: identify_rom_file hashes and classifies synthetic files") {
 
     auto missing = identify_rom_file(std::filesystem::temp_directory_path() / "bisr_no_such_file.nds");
     CHECK(!missing.error.empty());
+}
+
+TEST_CASE("profiles: secure area state follows the ds-rom rule") {
+    std::vector<std::uint8_t> a(0x800, 0);
+    CHECK(secure_area_state(a) == SecureArea::Decrypted);   // zero-filled
+    const std::uint8_t id[8] = {0xFF, 0xDE, 0xFF, 0xE7, 0xFF, 0xDE, 0xFF, 0xE7};
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] = static_cast<std::uint8_t>((i * 37 + 11) % 255 + 1);
+    CHECK(secure_area_state(a) == SecureArea::Encrypted);
+    std::memcpy(a.data(), id, 8);
+    CHECK(secure_area_state(a) == SecureArea::Decrypted);
+    CHECK(secure_area_state(std::span<const std::uint8_t>(a.data(), 4)) == SecureArea::Unknown);
+}
+
+TEST_CASE("profiles: identify_rom_file reports secure area and padding of a synthetic CLJP dump") {
+    std::vector<std::uint8_t> data(0x30000, 0xFF);
+    std::memset(data.data(), 0, kNdsHeaderSize);
+    std::memcpy(data.data() + 0x0C, "CLJP", 4);
+    data[0x20] = 0x00; data[0x21] = 0x40;                  // ARM9 ROM offset 0x4000
+    data[0x80] = 0x00; data[0x81] = 0x00; data[0x82] = 0x02; // used size 0x20000
+    write_nds_header_crcs(std::span<std::uint8_t, kNdsHeaderSize>(data.data(), kNdsHeaderSize));
+    for (std::size_t i = 0; i < 0x800; ++i) data[0x4000 + i] = static_cast<std::uint8_t>((i * 37 + 11) % 255 + 1);
+    auto path = std::filesystem::temp_directory_path() / "bisr_test_cljp.bin";
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()),
+                                                 static_cast<std::streamsize>(data.size()));
+    auto rep = identify_rom_file(path);
+    CHECK(rep.secure_area == SecureArea::Encrypted);
+    CHECK(rep.padding == Padding::Ff);
+    CHECK(rep.id.status == RomStatus::IdentifiedUnsupported);   // wrong size: not an alternate dump
+    CHECK(!rep.needs_arm7_bios());
+
+    std::fill(data.begin() + 0x20000, data.end(), std::uint8_t{0});
+    data[0x20010] = 7;
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(data.data()),
+                                                 static_cast<std::streamsize>(data.size()));
+    CHECK(identify_rom_file(path).padding == Padding::Mixed);
+    std::filesystem::remove(path);
 }
 
 TEST_CASE("profiles: compatibility list has exactly one playable release") {

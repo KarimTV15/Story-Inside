@@ -9,8 +9,13 @@
  * Umfang: Befehle, Sequencer (Timing, Variablen, Sprünge, Schleifen), Noten mit Instrumenten
  * aus der Bank (SBNK: PCM/PSG/Rauschen, Drum-Sets, Key-Splits; Samples aus SWAR), Hüllkurven
  * (ADSR), Lautstärke/Pan/Tonhöhe in den Einheiten des SDK, Kanalvergabe nach Priorität,
- * direkte Kanäle (Streams), Alarme, Mixer (32728 Hz Stereo). Noch nicht: LFO/Modulation,
- * Portamento, Sweep, Capture.
+ * direkte Kanäle (Streams), Alarme, Mixer (32728 Hz Stereo).
+ * BISR 0.2.5: Modulation (LFO auf Tonhöhe/Lautstärke/Pan: 0xCA-0xCD, Verzögerung 0xE0),
+ * Portamento (0xC9, 0xCE, 0xCF) und Tonhöhen-Sweep (0xE3), umgesetzt nach der öffentlich
+ * dokumentierten Bedeutung der SSEQ-Befehle (nicht aus SDK-Quelltext; siehe
+ * docs/AUDIO.md). BISR 0.2.6: checked against SSEQPlayer (independent, BSD; behaviour only),
+ * master volume (command 23). Capture (echo/reverb, command 17) is not implemented because
+ * the game never starts it (SND_SetupCapture is not in its code; see docs/AUDIO.md).
  * Alles läuft im Takt der VBlanks des Spiels, also deterministisch. Speicherzugriffe gehen
  * an der Zeitmessung des ARM9 vorbei (der ARM7 läuft parallel). Siehe docs/sound.md.
  */
@@ -56,9 +61,26 @@ static int db_of(int x) {   /* Lautstärke 0..127 -> 0,1 dB (quadratisch wie das
     if (x <= 0) return DB_MIN;
     if (x >= 127) return 0;
     int d = (int)lround(400.0 * log10(x / 127.0));
-    return d < DB_MIN ? DB_MIN : d;
+    /* BISR 0.2.7: a volume of 1 is quiet but not silent (-72.2 dB, as in the independent
+     * SSEQPlayer/FeOS Sound System driver); only 0 mutes. */
+    return d <= DB_MIN ? DB_MIN + 1 : d;
 }
-static double gain_of_db(int db) { return db <= DB_MIN ? 0.0 : pow(10.0, db / 200.0); }
+/* BISR 0.2.7: the DS channel has a 7-bit volume (n/128) and a divider (1, 2, 4 or 16); the
+ * driver picks the largest divider whose 7-bit volume still fits. Reproducing those steps
+ * changes the level by at most ~0.12 dB above -24 dB, but makes very quiet notes as coarse
+ * as on the hardware (one step = up to ~6 dB near -72 dB). Derived from the formula, not a
+ * copied table; checked offline against the independent SSEQPlayer table (719 of 724
+ * entries equal, the rest one step apart). */
+static double gain_of_db(int db) {
+    if (db <= DB_MIN) return 0.0;
+    double g = pow(10.0, db / 200.0);
+    static const int divs[] = { 16, 4, 2, 1 };
+    for (int i = 0; i < 4; i++) {
+        long v = lround(128.0 * g * divs[i]);
+        if (v <= 127 || divs[i] == 1) return (double)(v > 127 ? 127 : v) / 128.0 / divs[i];
+    }
+    return g;
+}
 
 /* ---------------------------------------------------------------- Kanäle */
 
@@ -74,6 +96,9 @@ typedef struct {
     const uint8_t *host;            /* Daten im PC-Speicher (Hauptspeicher ist zusammenhängend) */
     uint32_t total_s, loop_s;       /* Länge / Schleifenstart in Samples */
     int adpcm_sample, adpcm_index, adpcm_loop_sample, adpcm_loop_index;
+    int adpcm_prev;                 /* BISR: sample before adpcm_sample (interpolation) */
+    int looped;                     /* BISR: has wrapped to the loop start at least once */
+    int adpcm_end_sample;           /* BISR: last ADPCM sample before the latest wrap */
     uint32_t adpcm_at;
     int duty;                       /* PSG: 0-7, Rauschen: -1 */
     uint16_t lfsr;
@@ -81,9 +106,21 @@ typedef struct {
     int owner, track, key, velocity, prio, length_ticks, base_key, inst_pan;
     uint32_t base_period;
     int env, env_phase, attack, decay_rate, sustain_db, release_rate;
+    /* BISR: LFO und Sweep je Note */
+    uint16_t lfo_counter;
+    int lfo_delay_left;
+    int sweep_pitch, sweep_len, sweep_cnt;   /* 1/64 Halbton; Treiber-Takte, bzw. Ticks (sweep_manual) */
+    int sweep_manual;               /* BISR 0.2.6: portamento time 0: counted per sequence tick */
+    int detached;                   /* BISR 0.2.7: track freed; keep the values below */
+    int last_db, last_pan;          /* BISR 0.2.7: track-derived volume and pan (for detached notes) */
+    int params_set;                 /* BISR 0.2.7: chan_params has run at least once */
 } Chan;
 static Chan ch[16];
 static uint16_t locked;
+/* BISR 0.2.6: master volume (SND command 23, NNS_SndSetMasterVolume; 0..127). The game calls
+ * it in overlays 081, 101 and 131 (microphone scenes). 127 = full, as before 0.2.6. */
+static int master_volume = 127;
+
 
 static void set_period(Chan *c, uint32_t period) {
     if (period == c->period && c->step) return;
@@ -91,9 +128,27 @@ static void set_period(Chan *c, uint32_t period) {
     c->step = period ? ((uint64_t)16756991u << 32) / ((uint64_t)period * MIX_RATE) : 0;
 }
 /* Datenzeiger und Längen in Samples nach dem Einrichten eines Kanals */
+/* BISR 0.2.7: how many of `want` bytes from `addr` lie contiguously in host memory. The
+ * mixer reads samples through one host pointer; main RAM is a 4 MiB array reached through a
+ * mirror mask, so a sample near its end with a too-large length (or one in another memory
+ * area) would be read past the end of the array. Found by test_sound_fuzz. */
+static uint32_t host_span(uint32_t addr, const uint8_t *host, uint32_t want) {
+    if (!host || !want) return 0;
+    if (addr + (want - 1) >= addr && platform_mem(addr + (want - 1)) == host + (want - 1)) return want;
+    uint32_t lo = 1, hi = want - 1;   /* byte 0 is valid; find the last contiguous one */
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo + 1) / 2;
+        if (addr + (mid - 1) >= addr && platform_mem(addr + (mid - 1)) == host + (mid - 1)) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
 static void chan_prepare(Chan *c) {
     c->host = c->data ? platform_mem(c->data) : NULL;
     uint32_t total = c->loop_start + c->length;
+    if (total < c->loop_start) total = 0xffffffffu;           /* BISR 0.2.7: no wrap-around */
+    total = host_span(c->data, c->host, total);                /* BISR 0.2.7 */
+    if (c->loop_start > total) c->loop_start = total;
     if (c->format == 2) {
         c->total_s = total > 4 ? (total - 4) * 2 : 0;
         c->loop_s = c->loop_start > 4 ? (c->loop_start - 4) * 2 : 0;
@@ -124,6 +179,11 @@ typedef struct {
     int attack, decay, sustain, release;   /* 255 = vom Instrument */
     uint16_t program, chmask;
     int tie_chan;
+    /* BISR: Modulation (LFO), Portamento, Sweep */
+    uint8_t mod_depth, mod_speed, mod_type, mod_range;
+    int mod_delay;
+    int porta, porta_key, porta_time;
+    int16_t sweep_pitch;
 } Track;
 typedef struct {
     int active, prepared, paused;
@@ -228,6 +288,60 @@ static int chan_free_for(int type, int prio, uint16_t allowed) {
     return best;
 }
 
+/* BISR: pitch sweep / portamento of a new or tied note. The note starts sweep_pitch (1/64
+ * semitone) away from its key and glides to it linearly.
+ * BISR 0.2.6, checked against an independent reimplementation of the DS sequence player
+ * (SSEQPlayer by Naram Qashat, after fincs' FeOS Sound System; BSD licensed, read for its
+ * behaviour, no code copied):
+ *  - nothing glides unless the track's portamento flag is on (0xCE, also set by 0xC9 and 0xE3);
+ *  - the start offset is the sweep pitch (0xE3) plus (previous key - new key) * 64;
+ *  - portamento time 0: the glide lasts the note's length and advances once per sequence
+ *    tick; otherwise it lasts time*time*|offset|/2048 driver frames;
+ *  - the previous key is updated after every note, with or without portamento. */
+static void note_sweep_start(Track *t, Chan *c, int key, int len) {
+    int sweep = t->sweep_pitch;
+    if (t->porta) sweep += (t->porta_key - key) * 64;
+    t->porta_key = key;
+    c->sweep_pitch = sweep;
+    c->sweep_cnt = 0;
+    c->sweep_manual = 0;
+    c->sweep_len = 0;
+    if (!t->porta || sweep == 0) return;
+    if (t->porta_time) {
+        int a = sweep < 0 ? -sweep : sweep;
+        c->sweep_len = (int)(((int64_t)t->porta_time * t->porta_time * a) >> 11);
+    } else {
+        c->sweep_len = len > 0 ? len : 0;   /* endless or tied note: no glide */
+        c->sweep_manual = 1;
+    }
+}
+
+/* BISR: sine of the LFO counter's top 7 bits (one period = 128 steps), -127..127 */
+static int lfo_sine(int idx) {
+    static int8_t tab[128];
+    static int ready;
+    if (!ready) {
+        for (int i = 0; i < 128; i++) tab[i] = (int8_t)lround(127.0 * sin(6.283185307179586 * i / 128.0));
+        ready = 1;
+    }
+    return tab[idx & 127];
+}
+
+/* BISR: current LFO value scaled for its target; advances the LFO by one driver frame.
+ * Units: pitch 1/64 semitone, volume 0.1 dB, pan 1/127. depth 127 at range 1 is about
+ * +-1 semitone, +-5.9 dB or +-63 pan steps. */
+static int lfo_step(Chan *c, const Track *t) {
+    if (t->mod_depth == 0) return 0;
+    if (c->lfo_delay_left > 0) { c->lfo_delay_left--; return 0; }
+    int64_t x = (int64_t)lfo_sine(c->lfo_counter >> 8) * t->mod_depth * t->mod_range;
+    c->lfo_counter = (uint16_t)((c->lfo_counter + ((uint32_t)t->mod_speed << 6)) & 0x7fff);
+    switch (t->mod_type) {
+    case 1: return (int)((x * 60) >> 14);   /* volume */
+    case 2: return (int)((x * 64) >> 14);   /* pan (BISR 0.2.6: same scale as pitch, was 64x too small) */
+    default: return (int)((x * 64) >> 14);  /* pitch */
+    }
+}
+
 static void note_on(Track *t, int key, int vel, int len) {
     Player *P = &pl[t->player];
     Inst in;
@@ -235,11 +349,13 @@ static void note_on(Track *t, int key, int vel, int len) {
     int prio = P->prio + t->prio; if (prio > 255) prio = 255;
     int i = chan_free_for(in.type, prio, (uint16_t)(P->allow & t->chmask));
     if (i < 0) return;
+    /* BISR 0.2.7: check the wave before taking the channel (an unusable wave used to stop the
+     * note that held the channel); SWAV formats are 0-2 (PCM8, PCM16, ADPCM) */
+    uint32_t w = in.type == 1 ? bank_wave(P->bank, &in) : 0;
+    if (in.type == 1 && (!w || m8(w) > 2)) return;
     Chan *c = &ch[i];
     memset(c, 0, sizeof *c);
     if (in.type == 1) {
-        uint32_t w = bank_wave(P->bank, &in);
-        if (!w) return;
         c->format = m8(w); c->loop = m8(w + 1) ? 1 : 2;
         c->base_period = m16(w + 4);
         c->data = w + 12;
@@ -262,20 +378,45 @@ static void note_on(Track *t, int key, int vel, int len) {
     c->release_rate = fall_rate(t->release != 255 ? t->release : in.r);
     c->env = ENV_MIN; c->env_phase = ENV_ATTACK;
     chan_prepare(c);
+    note_sweep_start(t, c, key, len);
+    c->lfo_counter = 0;
+    c->lfo_delay_left = t->mod_delay;
     set_period(c, c->base_period);
     if (t->tie) t->tie_chan = i;
 }
 
+static void chan_params(Chan *c, int lfo, int sweep);   /* BISR 0.2.7 */
 static void release_track_notes(int track, int hard) {
-    for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0 && ch[i].track == track) {
+    for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0 && !ch[i].detached && ch[i].track == track) {
         if (hard) ch[i].active = 0; else ch[i].env_phase = ENV_RELEASE;
     }
+}
+/* BISR 0.2.7: a track is freed (sequence ended or stopped). Its notes keep fading out with
+ * the volume, pan and pitch they had, and no longer follow the track slot, which a new
+ * sequence may take over at once (as SSEQPlayer does: released channels lose their track). */
+static void free_track(int track) {
+    release_track_notes(track, 0);
+    for (int i = 0; i < 16; i++) {
+        Chan *c = &ch[i];
+        if (!c->active || c->owner < 0 || c->detached || c->track != track) continue;
+        if (!c->params_set) chan_params(c, 0, c->sweep_len > 0 ? c->sweep_pitch : 0);   /* not yet updated */
+        c->detached = 1;
+    }
+    tr[track].used = 0;
 }
 
 /* Lautstärke, Pan, Tonhöhe und Hüllkurve eines Sequencer-Kanals (einmal pro Treiber-Takt) */
 static void chan_update(Chan *c) {
     Track *t = &tr[c->track];
-    Player *P = &pl[c->owner];
+    if (c->detached) {   /* BISR 0.2.7: only the envelope continues */
+        if (c->env_phase == ENV_RELEASE) { c->env -= c->release_rate; if (c->env <= ENV_MIN) { c->active = 0; return; } }
+        int db = c->last_db + (c->env >> 7);
+        if (db > 0) db = 0;
+        double g = gain_of_db(db < DB_MIN ? DB_MIN : db);
+        c->gain_l = g * (127 - c->last_pan) / 127.0;
+        c->gain_r = g * c->last_pan / 127.0;
+        return;
+    }
     switch (c->env_phase) {
     case ENV_ATTACK:
         c->env = -((-c->env * c->attack) >> 8);
@@ -291,16 +432,39 @@ static void chan_update(Chan *c) {
         if (c->env <= ENV_MIN) { c->active = 0; return; }
         break;
     }
+    int lfo = lfo_step(c, t);   /* BISR */
+    int sweep = 0;
+    if (c->sweep_len > 0 && c->sweep_cnt <= c->sweep_len) {
+        sweep = (int)((int64_t)c->sweep_pitch * (c->sweep_len - c->sweep_cnt) / c->sweep_len);
+        if (!c->sweep_manual) c->sweep_cnt++;   /* manual: counted in track_tick */
+    }
+    chan_params(c, lfo, sweep);
+}
+
+/* volume, pan and pitch of a sequencer note from its track and player (BISR 0.2.7: split out
+ * of chan_update so a note can be detached from its track before its first update) */
+static void chan_params(Chan *c, int lfo, int sweep) {
+    Track *t = &tr[c->track];
+    Player *P = &pl[c->owner];
+    c->params_set = 1;
     int db = db_of(c->velocity) + db_of(t->volume) + db_of(t->volume2) + db_of(P->volume)
-             + (c->env >> 7) + t->ext_volume + P->ext_fader;
+             + (c->env >> 7) + t->ext_volume + P->ext_fader + (t->mod_type == 1 ? lfo : 0);
     if (t->mute) db = DB_MIN;
+    c->last_db = db - (c->env >> 7);   /* BISR 0.2.7 */
+    if (db > 0) db = 0;   /* BISR 0.2.6: the driver clamps the total to full volume (tremolo cannot boost) */
     double g = gain_of_db(db < DB_MIN ? DB_MIN : db);
-    int pan = (int)t->pan + t->ext_pan + c->inst_pan - 64;
+    int pan = (int)t->pan + t->ext_pan + c->inst_pan - 64 + (t->mod_type == 2 ? lfo : 0);
     if (pan < 0) pan = 0;
     if (pan > 127) pan = 127;
+    c->last_pan = pan;   /* BISR 0.2.7 */
     c->gain_l = g * (127 - pan) / 127.0;
     c->gain_r = g * pan / 127.0;
-    int pitch = (c->key - c->base_key) * 64 + (t->bend * t->bend_range * 64) / 128 + t->ext_pitch;
+    /* BISR 0.2.7: pitch bend rounds down like the driver's arithmetic shift (bend*range >> 1),
+     * so a negative bend with an odd product is half a step lower than C's truncation gave */
+    int bend_prod = t->bend * t->bend_range;
+    int bend = bend_prod >= 0 ? bend_prod / 2 : -((-bend_prod + 1) / 2);
+    int pitch = (c->key - c->base_key) * 64 + bend + t->ext_pitch
+                + sweep + (t->mod_type == 0 ? lfo : 0);
     double per = c->base_period * pow(2.0, -pitch / 768.0);
     set_period(c, per < 16 ? 16 : per > 65535 ? 65535 : (uint32_t)per);
 }
@@ -333,11 +497,13 @@ static void track_init(Track *t, int p, uint32_t base, uint32_t pc) {
     t->player = p; t->base = base; t->pc = pc; t->note_wait = 1; t->volume = 127; t->volume2 = 127;
     t->pan = 64; t->prio = 64; t->bend_range = 2; t->chmask = 0xffff; t->tie_chan = -1;
     t->attack = t->decay = t->sustain = t->release = 255;
+    t->mod_speed = 16; t->mod_range = 1;   /* BISR: LFO defaults (depth 0 = off) */
+    t->porta_key = 60;
 }
 
 static void player_stop(int p) {
     Player *P = &pl[p];
-    for (int i = 0; i < 16; i++) if (P->track[i] >= 0) { release_track_notes(P->track[i], 0); tr[P->track[i]].used = 0; P->track[i] = -1; }
+    for (int i = 0; i < 16; i++) if (P->track[i] >= 0) { free_track(P->track[i]); P->track[i] = -1; }
     P->active = P->prepared = P->paused = 0;
 }
 
@@ -364,9 +530,12 @@ static void player_prepare(int p, uint32_t seq_base, uint32_t offset, uint32_t b
 static int track_tick(Track *t) {
     Player *P = &pl[t->player];
     int ti = (int)(t - tr);
-    for (int i = 0; i < 16; i++)   /* Notenlängen */
-        if (ch[i].active && ch[i].owner >= 0 && ch[i].track == ti && ch[i].length_ticks > 0 && --ch[i].length_ticks == 0)
-            ch[i].env_phase = ENV_RELEASE;
+    for (int i = 0; i < 16; i++) {   /* Notenlängen */
+        Chan *c = &ch[i];
+        if (!c->active || c->owner < 0 || c->detached || c->track != ti) continue;
+        if (c->env_phase != ENV_RELEASE && c->length_ticks > 0 && --c->length_ticks == 0) c->env_phase = ENV_RELEASE;
+        if (c->sweep_manual && c->sweep_cnt < c->sweep_len) c->sweep_cnt++;   /* BISR 0.2.6 */
+    }
     if (t->ended) return 1;
     if (t->wait > 0 && --t->wait > 0) return 0;
     int guard = 0;
@@ -383,8 +552,11 @@ static int track_tick(Track *t) {
             int key = cmd + t->transpose;
             if (key < 0) key = 0;
             if (key > 127) key = 127;
-            if (t->tie && t->tie_chan >= 0 && ch[t->tie_chan].active && ch[t->tie_chan].track == ti) {
-                ch[t->tie_chan].key = key; ch[t->tie_chan].velocity = vel;   /* gebundene Note: nur umstimmen */
+            if (t->tie && t->tie_chan >= 0 && ch[t->tie_chan].active && ch[t->tie_chan].owner >= 0 && !ch[t->tie_chan].detached && ch[t->tie_chan].track == ti) {   /* BISR 0.2.7: owner: not a stream channel */
+                Chan *c = &ch[t->tie_chan];
+                c->key = key; c->velocity = vel;   /* gebundene Note: nur umstimmen */
+                note_sweep_start(t, c, key, 0);    /* BISR 0.2.6: glide (if on) and restart the LFO */
+                c->lfo_counter = 0; c->lfo_delay_left = t->mod_delay;
             } else if (!t->mute) note_on(t, key, vel, t->tie ? 0 : len);
             if (t->note_wait) t->wait = len;
             continue;
@@ -424,7 +596,10 @@ static int track_tick(Track *t) {
             case 0xb2: set_var(t->player, v, (int16_t)(cur - x)); break;
             case 0xb3: set_var(t->player, v, (int16_t)(cur * x)); break;
             case 0xb4: if (x) set_var(t->player, v, (int16_t)(cur / x)); break;
-            case 0xb5: set_var(t->player, v, (int16_t)(x >= 0 ? cur << x : cur >> -x)); break;
+            case 0xb5: {   /* BISR 0.2.7: shifts of 16+ bits were undefined behaviour in C */
+                int32_t r = x >= 0 ? (x >= 16 ? 0 : (int32_t)((uint32_t)(uint16_t)cur << x))
+                                   : (x <= -15 ? (cur < 0 ? -1 : 0) : cur >> -x);
+                set_var(t->player, v, (int16_t)r); break; }
             case 0xb6: {
                 int neg = x < 0; if (neg) x = -x;
                 int32_t r = (int32_t)((snd_rand() * (uint32_t)(x + 1)) >> 16);
@@ -457,13 +632,23 @@ static int track_tick(Track *t) {
             case 0xd3: t->release = x; break;
             case 0xd4: if (t->depth < 3) { t->stack[t->depth] = t->pc; t->loops[t->depth] = (uint8_t)x; t->depth++; } break;
             case 0xd5: t->volume2 = (uint8_t)x; break;
-            default: break;   /* Modulation, Portamento: noch nicht */
+            /* BISR: Portamento und Modulation */
+            case 0xc9: t->porta_key = (int)(uint8_t)x + t->transpose; t->porta = 1; break;
+            case 0xca: t->mod_depth = (uint8_t)x; break;
+            case 0xcb: t->mod_speed = (uint8_t)x; break;
+            case 0xcc: t->mod_type = (uint8_t)x <= 2 ? (uint8_t)x : 0; break;
+            case 0xcd: t->mod_range = (uint8_t)x; break;
+            case 0xce: t->porta = x != 0; break;
+            case 0xcf: t->porta_time = (uint8_t)x; break;
+            default: break;
             }
             break; }
         case 0xe0: {
             int32_t x = rd_arg(t, ARG_S16, prefix);
             if (!cond) break;
             if (cmd == 0xe1) P->tempo = (uint16_t)x;
+            else if (cmd == 0xe0) t->mod_delay = x;          /* BISR: Modulation delay */
+            else if (cmd == 0xe3) { t->sweep_pitch = (int16_t)x; t->porta = 1; }   /* BISR: pitch sweep (turns portamento on) */
             break; }
         case 0xf0:
             if (!cond) { if (cmd == 0xfe) t->pc += 2; break; }
@@ -492,7 +677,7 @@ static void player_step(int p) {
     for (int i = 0; i < 16; i++) {
         int t = P->track[i];
         if (t < 0) continue;
-        if (track_tick(&tr[t])) { release_track_notes(t, 0); tr[t].used = 0; P->track[i] = -1; } else alive++;
+        if (track_tick(&tr[t])) { free_track(t); P->track[i] = -1; } else alive++;
     }
     P->ticks++;
     if (!alive) player_stop(p);
@@ -504,7 +689,7 @@ static void sequencer_frame(void) {
         Player *P = &pl[p];
         if (!P->active || P->prepared || P->paused) continue;
         while (P->tempo_counter >= 240 && P->active) { P->tempo_counter -= 240; player_step(p); }
-        if (P->active) P->tempo_counter = (uint16_t)(P->tempo_counter + ((P->tempo * P->tempo_ratio) >> 8));
+        if (P->active) P->tempo_counter = (uint16_t)(P->tempo_counter + (((uint32_t)P->tempo * P->tempo_ratio) >> 8));   /* BISR 0.2.7: no int overflow */
     }
     for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0) chan_update(&ch[i]);
 }
@@ -584,7 +769,7 @@ static void run_command(uint32_t id, const uint32_t *a) {
     case 2: player_prepare((int)a[0], a[1], a[2], a[3]); break;                                            /* PREPARE_SEQ */
     case 3: if (a[0] < PLAYERS) pl[a[0]].prepared = 0; break;                                              /* START_PREPARED_SEQ */
     case 4: if (a[0] < PLAYERS) pl[a[0]].paused = a[1] != 0; break;                                        /* PAUSE_SEQ */
-    case 5: if (a[0] < PLAYERS) for (uint32_t k = 0; k < a[1] && pl[a[0]].active; k++) player_step((int)a[0]); break;   /* SKIP_SEQ */
+    case 5: if (a[0] < PLAYERS) for (uint32_t k = 0; k < a[1] && k < 65536u && pl[a[0]].active; k++) player_step((int)a[0]); break;   /* SKIP_SEQ (BISR 0.2.7: bounded) */
     case 6: {                                                                                              /* PLAYER_PARAM */
         if (a[0] >= PLAYERS) break;
         Player *P = &pl[a[0]];
@@ -645,6 +830,7 @@ static void run_command(uint32_t id, const uint32_t *a) {
         break;
     case 27: locked &= (uint16_t)~a[0]; break;                                                             /* UNLOCK_CHANNEL */
     case 28: for (int i = 0; i < 16; i++) if ((a[0] >> i & 1) && !(locked >> i & 1)) ch[i].active = 0; break;   /* STOP_UNLOCKED_CHANNEL */
+    case 23: master_volume = (int)(a[0] & 0x7f); break;                                                      /* MASTER_VOLUME (BISR 0.2.6) */
     case 29: shared = a[0]; break;                                                                         /* SHARED_WORK */
     default: break;   /* Master-Lautstärke, Cache-Hinweise, Treiberinfo */
     }
@@ -670,11 +856,33 @@ static const int16_t adpcm_step[89] = {
     27086, 29794, 32767 };
 static const int adpcm_idx[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 
+static uint32_t clipped;   /* BISR: output samples that had to be clipped */
+uint32_t sound_take_clip_count(void) { uint32_t n = clipped; clipped = 0; return n; }
+
 #define RING 65536
 static int16_t ring[RING * 2];
 static uint32_t ring_w, ring_r;
 
+/* BISR: BIS_AUDIO_INTERP=1 (launcher "Sound interpolation: Smooth"): linear interpolation
+ * between neighbouring samples instead of holding each sample (what the DS hardware does).
+ * Smooths the high-pitched aliasing of low-rate samples; changes the sound slightly, so it is
+ * off by default. Implemented one sample late (between s-1 and s), which needs no look-ahead
+ * into the ADPCM stream and delays the sound by ~30 us. */
+static int interp_on = -1;
+void sound_set_interpolation(int on) { interp_on = on != 0; }
+
+static int chan_sample_raw(Chan *c, int *alive, int *prev);
+
 static int chan_sample(Chan *c, int *alive) {
+    if (interp_on < 0) { const char *e = getenv("BIS_AUDIO_INTERP"); interp_on = e && atoi(e) != 0; }
+    int prev = 0;
+    int v = chan_sample_raw(c, alive, &prev);
+    if (!interp_on || !*alive || c->format == 3) return v;
+    int64_t frac = (int64_t)(c->pos & 0xffffffffu);
+    return prev + (int)(((int64_t)(v - prev) * frac) >> 32);
+}
+
+static int chan_sample_raw(Chan *c, int *alive, int *prev) {
     uint32_t s = (uint32_t)(c->pos >> 32);
     if (c->format == 3) {
         if (c->duty >= 0) return ((s & 7) <= (uint32_t)c->duty) ? 0x7fff : -0x7fff;
@@ -684,16 +892,23 @@ static int chan_sample(Chan *c, int *alive) {
         if (c->loop == 1 && c->total_s > c->loop_s) {
             s = c->loop_s + (s - c->loop_s) % (c->total_s - c->loop_s);
             c->pos = (uint64_t)s << 32 | (c->pos & 0xffffffffu);
-            if (c->format == 2) { c->adpcm_sample = c->adpcm_loop_sample; c->adpcm_index = c->adpcm_loop_index; c->adpcm_at = c->loop_s; }
+            c->looped = 1;
+            if (c->format == 2) { c->adpcm_end_sample = c->adpcm_sample; c->adpcm_sample = c->adpcm_loop_sample; c->adpcm_index = c->adpcm_loop_index; c->adpcm_at = c->loop_s; }
         } else { *alive = 0; return 0; }
     }
     const uint8_t *d = c->host;
     if (!d) { *alive = 0; return 0; }
-    if (c->format == 0) return (int8_t)d[s] << 8;
-    if (c->format == 1) return (int16_t)(d[s * 2] | d[s * 2 + 1] << 8);
+    /* BISR: the sample before s; at the loop start after a wrap that is the last sample */
+    uint32_t ps = s == c->loop_s && c->looped && c->total_s ? c->total_s - 1 : s > 0 ? s - 1 : s;
+    if (c->format == 0) { *prev = (int8_t)d[ps] * 256; return (int8_t)d[s] * 256; }   /* BISR 0.2.7: was << 8 on a negative value (undefined) */
+    if (c->format == 1) {
+        *prev = (int16_t)(d[ps * 2] | d[ps * 2 + 1] << 8);
+        return (int16_t)(d[s * 2] | d[s * 2 + 1] << 8);
+    }
     if (c->adpcm_at > s + 1) {   /* adpcm_at = Zahl dekodierter Samples; weiter zurück: neu dekodieren */
         c->adpcm_sample = (int16_t)(d[0] | d[1] << 8); c->adpcm_index = d[2] & 0x7f; if (c->adpcm_index > 88) c->adpcm_index = 88;
         c->adpcm_at = 0;
+        c->adpcm_prev = c->adpcm_sample;
     }
     while (c->adpcm_at <= s) {
         if (c->adpcm_at == c->loop_s) { c->adpcm_loop_sample = c->adpcm_sample; c->adpcm_loop_index = c->adpcm_index; }
@@ -704,12 +919,14 @@ static int chan_sample(Chan *c, int *alive) {
         if (nib & 2) diff += step >> 1;
         if (nib & 4) diff += step;
         int v = (nib & 8) ? c->adpcm_sample - diff : c->adpcm_sample + diff;
+        c->adpcm_prev = c->adpcm_sample;
         c->adpcm_sample = v < -0x7fff ? -0x7fff : v > 0x7fff ? 0x7fff : v;
         c->adpcm_index += adpcm_idx[nib & 7];
         if (c->adpcm_index < 0) c->adpcm_index = 0;
         if (c->adpcm_index > 88) c->adpcm_index = 88;
         c->adpcm_at++;
     }
+    *prev = s == c->loop_s && c->looped ? c->adpcm_end_sample : c->adpcm_prev;
     return c->adpcm_sample;
 }
 
@@ -730,7 +947,9 @@ static void mix(uint32_t n) {
                 for (uint32_t s = before; s < (uint32_t)(c->pos >> 32); s++)
                     c->lfsr = (uint16_t)((c->lfsr & 1) ? (c->lfsr >> 1) ^ 0x6000 : c->lfsr >> 1);
         }
-        l *= 0.5; r *= 0.5;   /* Spielraum für mehrere Kanäle */
+        double mv = 0.5 * master_volume / 127.0;   /* 0.5: Spielraum für mehrere Kanäle */
+        l *= mv; r *= mv;
+        if (l < -32768 || l > 32767 || r < -32768 || r > 32767) clipped++;   /* BISR: diagnosis */
         if (ring_w - ring_r < RING) {
             uint32_t w = ring_w++ % RING;
             ring[w * 2] = (int16_t)(l < -32768 ? -32768 : l > 32767 ? 32767 : l);

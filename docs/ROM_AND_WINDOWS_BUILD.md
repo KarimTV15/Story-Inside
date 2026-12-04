@@ -19,6 +19,30 @@ The USA version (`CLJE`), the Japanese version, other revisions and trimmed
 dumps do not work. The recompiler's configuration (`port/config/eur`) describes
 exactly this binary.
 
+### Other dumps of the same cartridge (different SHA-1)
+
+Dumps of the same European cartridge can have a different SHA-1 without different
+game code: the ARM9 *secure area* can be stored encrypted (as on the cartridge) or
+decrypted, and the unused space at the end can be filled with `0xFF` or `0x00`.
+BISR shows such a file as **ALTERNATE DUMP - CODE CHECKED DURING BUILD** (with
+"Secure area" and "Padding" lines) when game code, revision and size match.
+
+It is not treated as supported by its header. BUILD GAME:
+
+1. extracts it with dsd. If the secure area is **encrypted**, dsd needs the
+   Nintendo DS **ARM7 BIOS** to decrypt it: BISR asks for your own dump
+   (`biosnds7.rom`, 16384 bytes). It only reads the file; it is never bundled,
+   copied or uploaded. The path is remembered in `arm7_bios.txt` in the data folder.
+2. runs `dsd init` on the extracted game and compares the hash of **every code
+   module** (main ARM9 program, ITCM, DTCM and all 141 overlays) with the hashes in
+   `port/config/eur/arm9/config.yaml`, which were made from the supported dump.
+3. continues only if all 144 match. Otherwise it stops (exit code 5) and lists the
+   modules that differ: the dump is patched, translated, hacked or damaged.
+
+`bisr_build.json` records how the ROM was verified (`"verification": "sha1"` or
+`"modules"`). Exit codes of `setup_game.py`: 3 = not the supported release,
+4 = ARM7 BIOS needed or not usable, 5 = game code differs.
+
 ## 2. Easiest: BISR.exe (preview)
 
 1. Get `BISR-Windows-x64.zip` (GitHub Actions run of this repository, job
@@ -26,7 +50,8 @@ exactly this binary.
    `.sha256`). Extract it to a folder you can write to.
 2. Double-click `BISR.exe`, click **SELECT ROM** (or drop the `.nds` file on the
    window). BISR shows game, region, revision, game code, size, SHA-1, SHA-256 and
-   one of SUPPORTED / IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM.
+   one of SUPPORTED / ALTERNATE DUMP - CODE CHECKED DURING BUILD /
+   IDENTIFIED BUT UNSUPPORTED / INVALID ROM / UNKNOWN ROM (see above).
 3. **BUILD GAME** runs the stages below with the bundled tools; the log is in
    `%LOCALAPPDATA%\BISR\logs\build-*.log`.
 4. **PLAY**. Saves: `%LOCALAPPDATA%\BISR\saves\eur\bis.sav`, with up to 10
@@ -103,7 +128,8 @@ committed or distributed.
 
 Put these tools into `port\tools\` (they are git-ignored):
 
-- [w64devkit](https://github.com/skeeto/w64devkit) in `port\tools\w64devkit`
+- [w64devkit](https://github.com/skeeto/w64devkit) 2.11.0 in `port\tools\w64devkit` (or copy the
+  one BISR.exe downloaded: `%LOCALAPPDATA%\BISR\toolchain\w64devkit-2.11.0\w64devkit`)
 - [Ninja](https://ninja-build.org/) as `port\tools\ninja.exe`
 - [dsd](https://github.com/AetiasHax/ds-decomp) as `port\tools\dsd.exe`
 - [SDL 3.4.20](https://github.com/libsdl-org/SDL/releases) MinGW build in `port\tools\SDL3-3.4.20`
@@ -144,7 +170,10 @@ Logs go to the console. Please report which scene you reached and any
 | Left mouse button on the bottom screen | Stylus (touch screen) |
 | M (hold) | Microphone ("blow") |
 | Tab | Fast forward (hold; "toggle" and 2x/3x/4x in BISR.exe settings) |
+| F8 | FPS display on/off (game rate, drawn frames, frame time; sound buffer, delay, underruns, dropped frames, clipping) |
+| F9 | Show/hide the second screen (16:9 layouts) |
 | F10 | Swap the screens (layouts: BISR.exe settings) |
+| F12 | Screenshot (BMP, in the game's working folder) |
 | F11 / Esc | Fullscreen / Quit |
 | L + R + Start + Select | The game's soft reset: the window closes and the game restarts (save is kept) |
 
@@ -156,9 +185,15 @@ Controllers (any SDL3-supported gamepad, plug in any time, up to 4):
 | D-pad or left stick | D-pad |
 | LB or LT / RB or RT | L / R |
 | Start / Back (View) | Start / Select |
-| Right stick | Moves a stylus cursor on the bottom screen |
-| Right stick click (R3) | Touch at the cursor |
+| Right stick | Moves the stylus cursor on the bottom screen |
+| Right stick click (R3) | Stylus mode on/off (see below) |
 | Left stick click (L3) | Microphone ("blow") |
+
+Stylus mode (0.2.4) plays the touch screen with the controller: the left stick also
+moves the cursor, **A / LB / RT** touch while held (drag by moving), **X** taps
+rapidly, **Y** draws circles. The d-pad, B, R, Start and Select keep working.
+Speed, precision, assists, cursor and hints: BISR.exe settings, page
+*Touchscreen / Accessibility*. Details and limits: [PC_EXPERIENCE.md](PC_EXPERIENCE.md).
 
 Set the environment variable `BIS_PAD_LAYOUT=label` to map by the printed
 labels instead (Xbox: A = A, B = B, X = X, Y = Y).

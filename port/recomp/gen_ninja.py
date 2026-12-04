@@ -13,15 +13,20 @@ work = Path(sys.argv[sys.argv.index("--work") + 1]).resolve() if "--work" in sys
 rc = work / "build" / "recomp"
 inc = root / "recomp" / "include"
 gcc = root / "tools" / "w64devkit" / "bin" / "gcc.exe"
+# BISR 0.2.6: --gcc <path> (BISR.exe downloads the compiler into its data folder)
+if "--gcc" in sys.argv:
+    gcc = Path(sys.argv[sys.argv.index("--gcc") + 1]).resolve()
 
 def esc(p):
     return str(p).replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
 
-# BISR: quoted, so folders with spaces (C:\Users\First Last\...) work
+# BISR: quoted, so folders with spaces (C:\Users\First Last\...) work. BISR 0.2.6: $in and
+# $out are NOT quoted here - Ninja quotes paths with spaces itself, and quoting twice broke
+# them (found by the package smoke test in a folder with a space).
 lines = [
     f'cflags = {opt} -w -fno-strict-aliasing -DRC_TRACE "-I{inc}" "-I{rc}"',
     "rule cc",
-    f'  command = "{gcc}" $cflags -c "$in" -o "$out"',
+    f'  command = "{gcc}" $cflags -c $in -o $out',
     "  description = CC $in",
     "",
 ]

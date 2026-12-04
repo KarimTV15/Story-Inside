@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/KarimTV15/Story-Inside/blob/develop/SECURITY.md
+    about: Please do not post security details in a public issue; read this first.

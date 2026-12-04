@@ -38,6 +38,13 @@ incorporated.
 
 dsd, objdiff, Metrowerks `mwccarm` via wibo, Docker.
 
+## Read online, not cloned
+
+| Source | URL | Read | Used for |
+|---|---|---|---|
+| SSEQPlayer (in_xsf) `src/in_ncsf/SSEQPlayer/` | https://github.com/CyberBotX/in_xsf | 0.2.6 and 2026-12-04, default branch | SSEQ effects, envelope and volume arithmetic compared (BSD-3-Clause; nothing copied; the 724-entry volume table compared offline only) |
+| DeSmuME `SPU.cpp` | https://github.com/TASEmulators/desmume/blob/master/desmume/src/SPU.cpp | 2026-12-04, `master` | 0.2.7: DS sound hardware behaviour (PSG duty, noise, volume divider, pan, mixing). GPL-2.0-or-later; nothing copied |
+
 ## Adding a reference
 
 ```bash

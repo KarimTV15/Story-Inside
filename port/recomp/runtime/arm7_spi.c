@@ -136,6 +136,7 @@ static int packet_feed(Packet *p, uint32_t data) {
 }
 
 static void wr16_le(uint32_t a, uint16_t v) { wr8(a, v & 0xff); wr8(a + 1, v >> 8); }
+static uint16_t rd16_le(uint32_t a) { return (uint16_t)(rd8(a) | rd8(a + 1) << 8); }
 
 /* ---------------------------------------------------------------- public */
 
@@ -191,6 +192,28 @@ void arm7_spi_init_firmware(void) {
     wr8(a + 10, CAL_X2);                       /* dx2 */
     wr8(a + 11, CAL_Y2);                       /* dy2 */
     HLE(SIMULIERT, "Firmware: Touch-Kalibrierung (raw = 16 * Pixel)");
+}
+
+/* BISR: firmware language (NVRAMConfigOption.language, bits 0-2 of the u16 at
+ * nvramUserInfo + 0x64). The game reads it with OS_GetOwnerInfo at start-up. */
+int arm7_spi_language_code(const char *name) {
+    static const char *names[] = {"japanese", "english", "french", "german", "italian", "spanish"};
+    if (!name) return -1;
+    for (int i = 1; i < 6; i++) {   /* Japanese is not offered: the European ROM has no Japanese text */
+        const char *a = names[i], *b = name;
+        while (*a && (*b | 0x20) == *a) { a++; b++; }
+        if (!*a && !*b) return i;
+    }
+    if (name[0] >= '1' && name[0] <= '5' && !name[1]) return name[0] - '0';
+    return -1;
+}
+
+void arm7_spi_set_language(int code) {
+    if (code < 0 || code > 5) return;
+    uint32_t a = SPI_NVRAM_OPTION_ADDR;
+    uint16_t v = (uint16_t)(rd16_le(a) & ~7u);
+    wr16_le(a, (uint16_t)(v | (unsigned)code));
+    HLE(SIMULIERT, "Firmware: Sprache in den Benutzereinstellungen (BISR --language)");
 }
 
 uint32_t arm7_spi_touch_word(const HostInput *in) {

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "bisr/launcher/core.h"
 #include "test_framework.h"
 
@@ -27,12 +28,12 @@ std::string read(const fs::path& p) {
 const std::string kSha = "5F35BFBF79A0947740795DD770D99E8EEA3AC85E";
 
 // A finished build as setup_game.py leaves it (synthetic files, no game content).
-fs::path make_build(const char* name, const std::string& tag) {
+fs::path make_build(const char* name, const std::string& tag, int format = kBuildFormat) {
     auto w = fresh_dir(name);
     write(w / "build/pc/bis_pc.exe", "not a real program");
     write(w / "build/pc/SDL3.dll", "x");
     write(w / "extract/eur/arm9/arm9.bin", "x");
-    write(w / "bisr_build.json", "{\n  \"format\": 1,\n  \"bisr\": \"" + tag + "\",\n  \"rom_sha1\": \"" + kSha +
+    write(w / "bisr_build.json", "{\n  \"format\": " + std::to_string(format) + ",\n  \"bisr\": \"" + tag + "\",\n  \"rom_sha1\": \"" + kSha +
                                      "\",\n  \"exe\": \"build/pc/bis_pc.exe\",\n  \"exe_sha256\": \"" +
                                      file_sha256(w / "build/pc/bis_pc.exe") + "\",\n  \"seconds\": 95\n}\n");
     return w;
@@ -88,6 +89,16 @@ TEST_CASE("launcher: build cache states") {
     fs::remove(old / "extract/eur/arm9/arm9.bin");
     CHECK(check_build(old, kSha, true).status == BuildStatus::Damaged);
     fs::remove_all(old);
+
+    // 0.2.0 builds (format 1) cannot start the game: they must be rebuilt, not played
+    auto v1 = make_build("bisr_test_build_v1", "0.2.0-preview", 1);
+    auto c1 = check_build(v1, kSha, true);
+    CHECK(c1.status == BuildStatus::Incomplete);
+    CHECK(c1.detail.find("BUILD GAME") != std::string::npos);
+    fs::remove_all(v1);
+    auto v2 = make_build("bisr_test_build_v2", "0.2.2-preview", 2);   // no --language yet
+    CHECK(check_build(v2, kSha, true).status == BuildStatus::Incomplete);
+    fs::remove_all(v2);
 }
 
 TEST_CASE("launcher: setup_game.py output lines") {
@@ -121,31 +132,108 @@ TEST_CASE("launcher: settings round trip and game arguments") {
     CHECK(t.get("volume") == "40");
     auto a = t.game_args();
     CHECK(a.back() == "--fullscreen");
+    auto lang = std::find(a.begin(), a.end(), std::string("--language"));
+    REQUIRE(lang != a.end());
+    CHECK(*(lang + 1) == "english");                     // default
+    t.set("language", "german");
+    t.set("audio_buffer", "12");
+    t.set("vsync", "1");
+    t.set("show_fps", "0");
+    t.set("language", "klingon");                        // not a choice: ignored
+    auto b2 = t.game_args();
+    CHECK(*(std::find(b2.begin(), b2.end(), std::string("--language")) + 1) == "german");
+    CHECK(*(std::find(b2.begin(), b2.end(), std::string("--audio-buffer")) + 1) == "12");
+    CHECK(std::find(b2.begin(), b2.end(), std::string("--vsync")) != b2.end());
+    CHECK(std::find(b2.begin(), b2.end(), std::string("--hide-fps")) != b2.end());
     BuildCheck b;
     b.extract = "/w/extract/eur";
-    auto pa = play_command_args(b, "/d/bis.sav", t);
+    auto pa = play_command_args(b, "/r/My ROM.nds", "/d/bis.sav", t);
     CHECK(pa[0] == path_utf8(b.extract));
-    CHECK(pa[1] == "--save");
+    CHECK(pa[1] == "--rom");
+    CHECK(pa[2] == path_utf8(fs::path("/r/My ROM.nds")));
+    CHECK(pa[3] == "--save");
+}
+
+TEST_CASE("launcher: 0.2.4 display and touchscreen settings") {
+    Settings s;
+    CHECK(s.get("layout") == "immersive");      // default for new installs
+    CHECK(s.get("overlay") == "auto");
+    CHECK(s.get("touch_assist") == "1");
+    // an existing settings.ini keeps the layout it had
+    CHECK(Settings::from_ini("layout=vertical\n").get("layout") == "vertical");
+    s.set("overlay_pos", "top-left");
+    s.set("overlay_size", "40");
+    s.set("stylus_speed", "8");
+    s.set("cursor", "never");
+    s.set("cursor", "sometimes");               // not a choice: ignored
+    auto a = s.game_args();
+    auto val = [&](const char* opt) {
+        auto it = std::find(a.begin(), a.end(), std::string(opt));
+        return it == a.end() || it + 1 == a.end() ? std::string("<missing>") : *(it + 1);
+    };
+    CHECK(val("--layout") == "immersive");
+    CHECK(val("--overlay") == "auto");
+    CHECK(val("--overlay-pos") == "top-left");
+    CHECK(val("--overlay-size") == "40");
+    CHECK(val("--overlay-opacity") == "90");
+    CHECK(val("--backdrop") == "1");
+    CHECK(val("--stylus-speed") == "8");
+    CHECK(val("--stylus-precise") == "1");
+    CHECK(val("--touch-assist") == "1");
+    CHECK(val("--cursor") == "never");
+    CHECK(val("--hints") == "1");
+    CHECK(val("--audio-interp") == "0");        // 0.2.5: DS behaviour by default
+    // every setting belongs to a page of the settings window
+    const auto& sections = settings_sections();
+    for (const auto& st : settings_schema())
+        CHECK(std::find(sections.begin(), sections.end(), st.section) != sections.end());
 }
 
 TEST_CASE("launcher: toolchain check with manifest") {
     auto inst = fresh_dir("bisr_test_tools");
-    auto checks = check_toolchain(inst, false);
+    const fs::path devkit = inst / "tools/w64devkit";
+    auto checks = check_toolchain(inst, false, devkit);
     CHECK(!all_ok(checks));
+    CHECK(!only_downloads_missing(checks));   // the package itself is incomplete
     for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
                           "tools/dsd.exe", "tools/ninja.exe", "tools/w64devkit/bin/gcc.exe",
                           "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
         write(inst / f, f);
     }
-    CHECK(all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, true, devkit)));
     write(inst / "tools/manifest.txt", "# test\n" + file_sha256(inst / "tools/dsd.exe") + "  tools/dsd.exe\n");
-    CHECK(all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, true, devkit)));
     write(inst / "tools/dsd.exe", "changed");
-    CHECK(all_ok(check_toolchain(inst, false)));
-    CHECK(!all_ok(check_toolchain(inst, true)));
+    CHECK(all_ok(check_toolchain(inst, false, devkit)));
+    CHECK(!all_ok(check_toolchain(inst, true, devkit)));
     fs::remove(inst / "tools/dsd.exe");
-    CHECK(!all_ok(check_toolchain(inst, false)));
+    CHECK(!all_ok(check_toolchain(inst, false, devkit)));
     fs::remove_all(inst);
+}
+
+TEST_CASE("launcher: compiler is downloaded into the data folder (0.2.6)") {
+    auto root = fresh_dir("bisr_test_devkit");
+    Paths p{root / "app", root / "data", false};
+    for (const char* f : {"recomp/setup_game.py", "config/eur/arm9/config.yaml", "tools/python/python.exe",
+                          "tools/dsd.exe", "tools/ninja.exe", "tools/SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL.h"}) {
+        write(p.install / f, f);
+    }
+    // not bundled: the download location in the data folder, versioned
+    CHECK(devkit_download_dir(p) == p.data / "toolchain" / ("w64devkit-" + std::string(kDevkit.version)));
+    CHECK(devkit_dir(p) == devkit_download_dir(p) / "w64devkit");
+    auto checks = check_toolchain(p.install, false, devkit_dir(p));
+    CHECK(!all_ok(checks));
+    CHECK(only_downloads_missing(checks));    // the window offers the download
+    write(devkit_dir(p) / "bin/gcc.exe", "gcc");
+    CHECK(all_ok(check_toolchain(p.install, false, devkit_dir(p))));
+    // a developer's bundled copy in <install>/tools wins
+    write(p.install / "tools/w64devkit/bin/gcc.exe", "gcc");
+    CHECK(devkit_dir(p) == p.install / "tools" / "w64devkit");
+    // the pinned file matches scripts/windows_tools.json
+    const std::string json = read(fs::path(BISR_SOURCE_DIR) / "scripts/windows_tools.json");
+    CHECK(json.find(std::string(kDevkit.url)) != std::string::npos);
+    CHECK(json.find(std::string(kDevkit.sha256)) != std::string::npos);
+    fs::remove_all(root);
 }
 
 TEST_CASE("launcher: save backups skip duplicates and keep the newest") {

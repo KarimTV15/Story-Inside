@@ -14,7 +14,13 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.0-preview";
+inline constexpr std::string_view kVersion = "0.2.7-preview";
+// bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
+// 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4);
+// 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
+// 6 = --devkit (downloaded compiler), corrected sound effects, master volume, F8 sound line (0.2.6);
+// 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7).
+inline constexpr int kBuildFormat = 7;
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -79,7 +85,10 @@ SetupEvent parse_setup_line(std::string_view line);
 struct Setting {
     std::string_view key, label, help;
     std::vector<std::pair<std::string_view, std::string_view>> choices;   // value, label; first = default
+    std::string_view section = "General";   // BISR 0.2.4: page in the settings window
 };
+// BISR 0.2.4: the settings window pages, in order
+const std::vector<std::string_view>& settings_sections();
 const std::vector<Setting>& settings_schema();
 
 class Settings {
@@ -95,19 +104,45 @@ private:
 };
 
 // The arguments for starting the game.
-std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& save_file, const Settings& s);
+std::vector<std::string> play_command_args(const BuildCheck& build, const fs::path& rom, const fs::path& save_file,
+                                           const Settings& s);
 
 // ---------------------------------------------------------------- tools
 struct ToolCheck {
     std::string name;
     bool ok = false;
     std::string detail;
+    bool download = false;   // BISR 0.2.6: missing, but BISR.exe can download it
 };
 
-// Checks the bundled build tools. With tools/manifest.txt ("<sha256>  <path>" lines, written when
+// BISR 0.2.6: the C compiler (w64devkit: GCC, binutils, Mingw-w64) is not part of the package.
+// BISR.exe downloads this exact file from the project's official release on the first build,
+// checks its SHA-256 and extracts it into the data folder. Not redistributing it means BISR
+// does not convey GPL-licensed binaries (see docs/LEGAL.md). Must match scripts/windows_tools.json.
+struct DevkitSpec {
+    std::string_view version, url, sha256, file_name;
+    std::uint64_t size;
+};
+inline constexpr DevkitSpec kDevkit{
+    "2.11.0",
+    "https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe",
+    "54c2bb9962e8a30c8270e34c5efc3d5fee579f53087fa7d435b95fbba2af7b2b",
+    "w64devkit-x64-2.11.0.7z.exe",
+    68801240,
+};
+// The w64devkit folder (contains bin/gcc.exe): <install>/tools/w64devkit if a developer put one
+// there, else <data>/toolchain/w64devkit-<version>/w64devkit (where BISR.exe extracts it).
+fs::path devkit_dir(const Paths& paths);
+fs::path devkit_download_dir(const Paths& paths);   // <data>/toolchain/w64devkit-<version>
+
+// Checks the build tools. With tools/manifest.txt ("<sha256>  <path>" lines, written when
 // the package is made) every listed file must exist; verify_hashes also compares every hash.
-std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes);
+// The compiler is looked for in `devkit` (see devkit_dir); its check has download = true when
+// it is missing, so the window can offer to download it.
+std::vector<ToolCheck> check_toolchain(const fs::path& install, bool verify_hashes, const fs::path& devkit);
 bool all_ok(const std::vector<ToolCheck>& checks);
+// BISR 0.2.6: everything is there except tools BISR.exe can download
+bool only_downloads_missing(const std::vector<ToolCheck>& checks);
 
 // ---------------------------------------------------------------- saves
 // Copies the save into <saves>/backups/bis-<stamp>.sav unless the newest backup is identical,

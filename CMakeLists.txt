@@ -12,6 +12,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(BISR_BUILD_TESTS "Build BISR unit tests" ON)
 option(BISR_BUILD_TOOLS "Build BISR command-line tools" ON)
 option(BISR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(BISR_SANITIZE "Build everything with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
+if(BISR_SANITIZE AND NOT MSVC)
+    # BISR 0.2.7: CI job "Linux sanitizers" runs all tests like this; any report fails the test
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
 
 function(bisr_set_warnings target)
     if(MSVC)
@@ -44,12 +50,13 @@ bisr_set_warnings(bisr_launcher_core)
 
 if(WIN32)
     add_executable(BISR WIN32 src/launcher/win32_main.cpp src/launcher/bisr.rc)
-    target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid)
+    target_link_libraries(BISR PRIVATE bisr_launcher_core comctl32 comdlg32 shell32 ole32 uuid urlmon)
     target_compile_definitions(BISR PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     if(MINGW)
-        target_link_options(BISR PRIVATE -municode -static)
+        # No build time in the PE header, so the same compiler and sources give the same EXE.
+        target_link_options(BISR PRIVATE -municode -static -Wl,--no-insert-timestamp)
     elseif(MSVC)
-        target_link_options(BISR PRIVATE /MANIFEST:NO)   # bisr.rc embeds bisr.manifest
+        target_link_options(BISR PRIVATE /MANIFEST:NO /Brepro)   # bisr.rc embeds bisr.manifest
     endif()
     bisr_set_warnings(BISR)
 endif()
