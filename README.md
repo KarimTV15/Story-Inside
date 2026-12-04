@@ -3,7 +3,7 @@
 [![build](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
 [![license: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 ![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-informational)
-![status: preview](https://img.shields.io/badge/status-preview%200.2.7-orange)
+![status: preview](https://img.shields.io/badge/status-preview%200.2.9-orange)
 
 **BISR is an independent Windows-focused static recompilation project for the Nintendo DS
 game *Mario & Luigi: Bowser's Inside Story*.** It turns **your own** European copy of the
@@ -20,9 +20,12 @@ hardware. No ROMs or copyrighted game assets are included.
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Preview, 0.2.7.** Not playable from start to finish; no official release yet. Only the
-> European revision 0 can be built. Features marked "untested in game" were checked with
-> synthetic tests only. Back up your save.
+> **Preview, 0.2.9.** Not playable from start to finish; no official release yet. The
+> European revision 0 is the supported release; the USA release can be built since 0.2.8 but
+> is untested in game. Features marked "untested in game" were checked with synthetic tests
+> only. 0.2.9 works on the owner's report "saving does not work, sprites glitch, sound not
+> accurate"; none of its changes has been checked with the game yet. Back up your save.
+> Existing builds must be rebuilt once (BISR.exe asks).
 >
 > BISR is an independent, unofficial software project. It is not affiliated with, endorsed
 > by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks
@@ -47,6 +50,7 @@ small screen the bottom button row was hidden by the taskbar; fixed after this c
 |---|---|
 | Building the game from the supported ROM with BISR.exe, booting it, playing with sound and keyboard | Real ROM, by the project owner, with 0.2.2 (about 18,700 frames of play) |
 | Touch screen, microphone, controller, controller stylus, 16:9 layouts, F8 display, crash-safe saves, sound effects and their 0.2.6/0.2.7 corrections, master volume, sound fade-in after gaps, sound interpolation | Unit and integration tests with **synthetic** data only. **Untested in game.** |
+| 0.2.9: save writes checked and retried, save errors shown in the game window and in BISR.exe, 2D shown with the matching 3D frame, rotated/bitmap sprites, windows, mosaic, affine backgrounds, DS mixer level | Synthetic tests only. **Untested in game.** |
 | The whole program without the game: start-up, sound reaching the audio device, controllers, function keys, window sizes, fullscreen, clean exit | ROM-free whole-application test with a synthetic stand-in for the game, on Windows, Linux and macOS in GitHub Actions ([docs/TESTING.md](docs/TESTING.md)) |
 | Compiler download (0.2.6), building in a folder with spaces | Windows package test on GitHub Actions (no ROM) |
 | Builds and tests on Windows (MinGW, MSVC), Linux, macOS; Windows package | GitHub Actions on every push (badge above) |
@@ -111,12 +115,13 @@ BISR.exe shows one of these results:
 |---|---|
 | SUPPORTED | exactly the supported dump |
 | ALTERNATE DUMP - CODE CHECKED DURING BUILD | same cartridge, different SHA-1 (secure area encrypted or decrypted, different padding). The build compares all 144 code modules with the expected hashes and stops if one differs. An encrypted secure area needs your own ARM7 BIOS dump (`biosnds7.rom`) |
-| IDENTIFIED BUT UNSUPPORTED | another region or revision (e.g. USA `CLJE`) |
+| SUPPORTED + UNTESTED IN GAME | the USA release (`CLJE`, 0.2.8): buildable, its code is checked module by module during the build, nobody has played it with BISR yet |
+| IDENTIFIED BUT UNSUPPORTED | another region or revision (e.g. Japan, Korea) |
 | INVALID ROM / UNKNOWN ROM | not a DS ROM, or another game |
 
 **Unsupported ROM**: BUILD GAME stays disabled and the status line says why. Nothing is
-built, copied or changed. The USA version is recognised but its recompiler configuration
-does not exist yet; other games, trimmed dumps, patched or translated ROMs cannot be built.
+built, copied or changed. Other games, trimmed dumps, patched or translated ROMs cannot be
+built.
 
 BISR only reads the ROM where it is. It never copies it into its own folders, modifies or
 uploads it. Details and manual checks:
@@ -207,7 +212,8 @@ than 59.5 Hz, because the game runs at 59.83 Hz.
 BISR reimplements the DS sound driver; the game's own sound data is played from your ROM.
 0.2.6 compared every sound effect with an independent implementation and fixed five
 differences; 0.2.7 fixed memory-safety problems found by random-input testing and aligned
-volume steps and pitch bend with the hardware. The game does not use the DS echo/reverb hardware, so BISR adds no echo.
+volume steps and pitch bend with the hardware; 0.2.9 plays at the DS mixer level (BISR had
+halved it, 6 dB quieter) and pans like the hardware. The game does not use the DS echo/reverb hardware, so BISR adds no echo.
 Details, evidence and what is still unverified: [docs/AUDIO.md](docs/AUDIO.md). Audio
 changes since 0.2.2 are **untested in game**.
 
@@ -312,11 +318,11 @@ respective owners.
 
 ## 16. Known limitations
 
-* Only the European revision 0 can be built.
+* Only the European revision 0 is supported; the USA release builds but is untested in game.
 * The game has not been played through; crashes and missing features are likely.
 * Everything added after 0.2.2 is untested in game (see [Status](#1-status)).
-* Sound: the mixer's loudness relative to the DS and a few envelope details were not
-  compared with real hardware ([docs/AUDIO.md](docs/AUDIO.md)).
+* Sound: the mixer level follows the hardware description since 0.2.9, but neither it nor
+  a few envelope details were compared with a recording from a real DS ([docs/AUDIO.md](docs/AUDIO.md)).
 * No higher internal resolution, no widescreen field of view.
 * No launcher for Linux or macOS.
 * No GitHub release yet; the Windows zip is only a CI artifact (see

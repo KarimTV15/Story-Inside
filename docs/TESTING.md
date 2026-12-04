@@ -33,12 +33,14 @@ UndefinedBehaviorSanitizer, with leak detection on Linux. The SDL-based tests ne
 | `port_sched` | `test_sched.c` | Thread scheduler replacement |
 | `port_arm7_spi` | `test_arm7_spi.c` | Touch-screen auto-sampling, microphone, firmware settings |
 | `port_input_map` | `test_input_map.c` | Controller mapping, virtual stylus, screen layouts and touch mapping (`view_compute`) |
-| `port_save` | `test_save.c` | Save round trip through the card protocol, file written 10 frames after the last write (and every 120 frames while writing), atomic save, recovery from interrupted saves, non-ASCII paths, **200 random process kills during saving** (POSIX) |
-| `port_sound` | `test_sound.c` | Sound driver: pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, ties, envelopes, volume and pitch-bend arithmetic, interpolation, clipping, 10 minutes of playback, stop, the sample queue |
+| `port_save` | `test_save.c` | Save round trip through the card protocol, file written 10 frames after the last write (and every 120 frames while writing), atomic save, recovery from interrupted saves, non-ASCII paths, **200 random process kills during saving** (POSIX); 0.2.9: the game's own save sequence replayed (format, two saves, close before the timed write, reload in a new process, checksums), save folder blocked (error shown, data kept, written after the fix), file locked by another program (Windows), address wrap-around, unsupported commands |
+| `port_sound` | `test_sound.c` | Sound driver: pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, ties, envelopes, volume and pitch-bend arithmetic, interpolation, clipping, 10 minutes of playback, stop, the sample queue; 0.2.9: DS mixer level, pan 0/64/127, clipping of three loud channels, the old halved level, slow attack |
 | `port_sound_fuzz` | `test_sound_fuzz.c` | Sound driver with **random** banks, waves, sequences and commands (200 iterations in CI): memory safety, no hang, exact sample count, silence after stopping |
-| `port_frontend_sdl` | `test_frontend_sdl.c` | SDL frontend alone: controller, stylus, focus loss, unplugging, every layout (pixel checks of screenshots) |
+| `port_frontend_sdl` | `test_frontend_sdl.c` | SDL frontend alone: controller, stylus, focus loss, unplugging, every layout (pixel checks of screenshots), 0.2.9 save notice |
+| `port_render2d` | `test_render2d.c` | 2D renderer (0.2.9) with synthetic VRAM/OAM: sprite placement, movement, determinism, screen-edge wrap, OAM order and priority, affine and double-size sprites, bitmap sprites, windows, mosaic, affine and extended backgrounds |
 | `port_whole_app`, `port_whole_app_immersive` | `test/romfree/harness_main.c` | **The complete windowed program** with a synthetic stand-in for the game; see below |
 | `port_text_speed`, `port_restart` | | Text-speed hook flags; soft-reset restart arguments |
+| `port_region_config`, `bisr_branding` | | USA configuration consistency (0.2.8); branding assets |
 
 CI also builds the complete runtime against ROM-free stubs (`bis_runtime_romfree`,
 `bis_pc_romfree`) on Windows (MinGW), Linux and macOS, builds the launcher with MSVC,
