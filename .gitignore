@@ -87,3 +87,4 @@ references/*/
 /dist/
 /pkgtools/
 /tool-cache/
+__pycache__/
