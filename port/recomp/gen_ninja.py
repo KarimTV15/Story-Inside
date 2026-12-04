@@ -13,6 +13,9 @@ work = Path(sys.argv[sys.argv.index("--work") + 1]).resolve() if "--work" in sys
 rc = work / "build" / "recomp"
 inc = root / "recomp" / "include"
 gcc = root / "tools" / "w64devkit" / "bin" / "gcc.exe"
+# BISR 0.2.6: --gcc <path> (BISR.exe downloads the compiler into its data folder)
+if "--gcc" in sys.argv:
+    gcc = Path(sys.argv[sys.argv.index("--gcc") + 1]).resolve()
 
 def esc(p):
     return str(p).replace("$", "$$").replace(" ", "$ ").replace(":", "$:")

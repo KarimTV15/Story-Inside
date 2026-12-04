@@ -228,7 +228,7 @@ def main():
     stage("recomp")
     progress(0.15, "Translating the game code to C")
     run([py, "-I", root / "recomp" / "recomp.py", root, "--work", work], work, env)
-    run([py, "-I", root / "recomp" / "gen_ninja.py", root, "-O1", "--work", work], work, env)
+    run([py, "-I", root / "recomp" / "gen_ninja.py", root, "-O1", "--work", work, "--gcc", gcc], work, env)
 
     # Ninja prints "[done/total] ..." for every compiled file
     step = re.compile(r"\[(\d+)/(\d+)\]")

@@ -10,6 +10,7 @@
    recomp/setup_game.py does, against ROM-free stubs instead of recompiled game code,
    and the result starts (without arguments it prints its usage, exit code 2)
 5. setup_game.py rejects a synthetic non-game ROM (exit code 3) after "stage verify"
+   4b. recomp/gen_ninja.py --gcc + Ninja compile a C file with the downloaded GCC
 6. setup_game.py asks for an ARM7 BIOS for a synthetic CLJP dump with an encrypted secure area (exit 4)
 
 Usage: python scripts/smoke_test_package.py <BISR-Windows-x64.zip> <scratch folder>
@@ -86,6 +87,15 @@ def main():
     # Without arguments the program loads (incl. SDL3.dll) and stops with its usage message, exit 2.
     run([out / "bis_pc_romfree.exe"], expect=2, timeout=60)
     print("runtime program starts and loads SDL3.dll")
+
+    print("== 4b. gen_ninja.py + Ninja compile with the downloaded GCC (path with a space)")
+    rc = scratch / "ninja test" / "build" / "recomp"
+    rc.mkdir(parents=True)
+    (rc / "unit.c").write_text("int bisr_unit(int x) { return x * 2; }\n")
+    run([py, "-I", app / "recomp" / "gen_ninja.py", app, "-O1", "--work", scratch / "ninja test", "--gcc", gcc])
+    run([tools / "ninja.exe", "-C", rc], env=env)
+    if not (rc / "obj" / "unit.o").exists():
+        sys.exit("FAILED: gen_ninja.py/Ninja did not compile with the downloaded GCC")
 
     print("== 5. build script rejects a non-game ROM")
     h = bytearray(0x200)
