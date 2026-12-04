@@ -1,0 +1,27 @@
+/* BISR: file helpers for the runtime.
+ *
+ * Paths are UTF-8 everywhere. On Windows the C runtime's fopen/argv use the ANSI code page,
+ * so a ROM, save or install folder whose path has characters outside it (for example a
+ * Cyrillic or Japanese user name) could not be opened. These helpers use the wide-character
+ * Windows APIs instead. On other systems they are thin wrappers. */
+#pragma once
+#include <stddef.h>
+#include <stdio.h>
+
+/* Windows: replaces argc/argv with UTF-8 copies of the real (wide) command line.
+ * Elsewhere: no change. Call first thing in main(). */
+void bisr_utf8_args(int *argc, char ***argv);
+
+FILE *bisr_fopen(const char *path, const char *mode);
+int bisr_mkdir(const char *path);   /* 0 = created or already there */
+void bisr_remove(const char *path);
+
+/* Writes the file completely to "<path>.tmp", flushes it to disk and then replaces <path>
+ * in one step (rename / MoveFileEx). After a crash or power loss the file is either the
+ * old or the new version, never a truncated one. 1 = ok. */
+int bisr_write_file_atomic(const char *path, const void *data, size_t size);
+
+/* Reads up to max bytes. If <path> is missing but a complete "<path>.tmp" of exactly
+ * expect bytes exists (crash between writing and replacing on the very first save),
+ * that one is used. Returns the number of bytes read, or -1 if there is no file. */
+long bisr_read_file(const char *path, void *buf, size_t max, size_t expect);

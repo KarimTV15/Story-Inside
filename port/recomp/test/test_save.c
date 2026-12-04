@@ -5,6 +5,7 @@
  * save to a file, then starts a fresh process that reads it back.
  *
  * Usage: test_save <dir-for-temporary-files>   (runs both phases itself) */
+#include "bisr_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,44 @@ static int phase_read(const char *path) {
     return failures != 0;
 }
 
+/* BISR: crash-safe save file (bisr_io.c) */
+static int test_atomic_file(const char *dir) {
+    char path[1024], tmp[1100], bad[1100];
+    uint8_t a[64], b[64], r[64];
+    memset(a, 0x11, sizeof a);
+    memset(b, 0x22, sizeof b);
+    snprintf(path, sizeof path, "%s/bisr_atomic_\xC3\xBC\xD0\x96\xE3\x81\x82.sav"   /* u-umlaut, Cyrillic, Japanese */, dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    bisr_remove(path);
+    bisr_remove(tmp);
+    int fail = 0;
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != -1) { puts("missing file not reported"); fail = 1; }
+    if (!bisr_write_file_atomic(path, a, sizeof a)) { puts("write 1 failed"); fail = 1; }
+    if (!bisr_write_file_atomic(path, b, sizeof b)) { puts("write 2 failed"); fail = 1; }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, b, sizeof r)) { puts("read back"); fail = 1; }
+    FILE *t = bisr_fopen(tmp, "rb");
+    if (t) { fclose(t); puts("temporary file left behind"); fail = 1; }
+    /* a half-written temp file from a crash must not replace or hide the real save */
+    t = bisr_fopen(tmp, "wb");
+    if (t) { fwrite(a, 1, 10, t); fclose(t); }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, b, sizeof r)) { puts("tmp hid save"); fail = 1; }
+    /* the first save crashed after writing the temp file: a complete temp file is used */
+    bisr_remove(path);
+    t = bisr_fopen(tmp, "wb");
+    if (t) { fwrite(a, 1, sizeof a, t); fclose(t); }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != (long)sizeof r || memcmp(r, a, sizeof r)) { puts("tmp recovery"); fail = 1; }
+    /* an incomplete temp file alone is not a save */
+    t = bisr_fopen(tmp, "wb");
+    if (t) { fwrite(a, 1, 10, t); fclose(t); }
+    if (bisr_read_file(path, r, sizeof r, sizeof r) != -1) { puts("incomplete tmp used"); fail = 1; }
+    bisr_remove(tmp);
+    /* writing into a folder that does not exist fails and changes nothing */
+    snprintf(bad, sizeof bad, "%s/no_such_dir/x.sav", dir);
+    if (bisr_write_file_atomic(bad, a, sizeof a)) { puts("write to missing dir succeeded"); fail = 1; }
+    bisr_remove(path);
+    return fail;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--read")) {
         int r = phase_read(argv[2]);
@@ -122,6 +161,7 @@ int main(int argc, char **argv) {
     if (argc != 2) { fprintf(stderr, "usage: %s <temp-dir>\n", argv[0]); return 2; }
     char path[1024], cmd[2300];
     snprintf(path, sizeof path, "%s/bisr_test_save.sav", argv[1]);
+    if (test_atomic_file(argv[1])) { puts("FEHLER: atomares Schreiben"); return 1; }
     if (phase_write(path)) { puts("FEHLER beim Schreiben"); return 1; }
 #ifdef _WIN32
     /* cmd.exe drops the outer quotes of a command that starts with one */

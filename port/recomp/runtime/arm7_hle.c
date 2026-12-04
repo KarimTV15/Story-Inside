@@ -13,6 +13,7 @@
  * Wir führen keinen ARM7-Code aus, sondern antworten so, wie der ARM7 es täte.
  * Jede Antwort ist im HLE-Bericht als SIMULIERT oder FEHLT gekennzeichnet.
  */
+#include "bisr_io.h"   /* BISR */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,22 +85,21 @@ static void backup_init(void) {
     backup_ready = 1;
     memset(backup, 0xff, sizeof backup);
     if (backup_path) {
-        FILE *f = fopen(backup_path, "rb");
-        if (f) {
-            size_t n = fread(backup, 1, sizeof backup, f);
-            fclose(f);
-            fprintf(stderr, "  [arm7] Spielstand geladen: %s (%u Bytes)\n", backup_path, (unsigned)n);
-        }
+        /* BISR: UTF-8 path (Windows), and a crash during the very first save is recovered */
+        long n = bisr_read_file(backup_path, backup, sizeof backup, backup_size);
+        if (n >= 0) fprintf(stderr, "  [arm7] Spielstand geladen: %s (%ld Bytes)\n", backup_path, n);
     }
 }
 
 void arm7_flush_save(void) {
     if (!backup_dirty || !backup_path) return;
-    FILE *f = fopen(backup_path, "wb");
-    if (!f) return;
-    fwrite(backup, 1, backup_size, f);
-    fclose(f);
-    backup_dirty = 0;
+    /* BISR: written to <save>.tmp and then swapped in, so a crash or power loss while
+     * saving can no longer leave a truncated save file. On failure the old file stays and
+     * the next flush tries again. */
+    static int reported;
+    if (bisr_write_file_atomic(backup_path, backup, backup_size)) { backup_dirty = 0; reported = 0; return; }
+    if (!reported) fprintf(stderr, "  [arm7] Spielstand konnte nicht geschrieben werden: %s\n", backup_path);
+    reported = 1;
 }
 
 static int backup_range_ok(uint32_t addr, uint32_t len) {

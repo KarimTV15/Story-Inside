@@ -227,6 +227,54 @@ static void test_controller_and_stylus(void) {
     stop();
 }
 
+/* focus loss during a mouse drag and unplugging the controller must not leave a touch */
+static void test_release_on_focus_loss_and_unplug(void) {
+    start("vertical", "auto");
+    /* vertical 256x384 at scale 1 in the offscreen driver: bottom screen starts at y = 192 */
+    SDL_Window *w = SDL_GetWindows(NULL) ? SDL_GetWindows(NULL)[0] : NULL;
+    CHECK(w != NULL);
+    int ww = 0, wh = 0;
+    if (w) SDL_GetWindowSize(w, &ww, &wh);
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.down = true;
+    e.button.x = ww * 0.5f;
+    e.button.y = wh * 0.75f;
+    e.button.windowID = w ? SDL_GetWindowID(w) : 0;
+    SDL_PushEvent(&e);
+    Frame f = frame();
+    CHECK(f.in.touch_down);
+    SDL_zero(e);
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    e.window.windowID = w ? SDL_GetWindowID(w) : 0;
+    SDL_PushEvent(&e);
+    f = frame();
+    CHECK(!f.in.touch_down);
+
+    /* stylus mode on and touching, then the controller is unplugged */
+    button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, 1); frame();
+    button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, 0); frame();
+    button(SDL_GAMEPAD_BUTTON_SOUTH, 1);
+    f = frame();
+    CHECK(f.in.touch_down);
+    SDL_JoystickID id = SDL_GetJoystickID(vjoy);
+    SDL_CloseJoystick(vjoy);
+    vjoy = NULL;
+    SDL_DetachVirtualJoystick(id);
+    for (int i = 0; i < 3; i++) f = frame();
+    CHECK(!f.in.touch_down);
+    /* plugged in again: stylus mode is off, A is a DS button */
+    attach_pad();
+    for (int i = 0; i < 3; i++) frame();
+    button(SDL_GAMEPAD_BUTTON_SOUTH, 1);
+    f = frame();
+    CHECK(!f.in.touch_down && held(&f, DS_B));
+    button(SDL_GAMEPAD_BUTTON_SOUTH, 0);
+    stop();
+}
+
 static void test_layouts(void) {
     static const struct { const char *env, *file; ScreenLayout layout; } L[] = {
         { "vertical", "layout_original_ds.bmp", SCREEN_VERTICAL },
@@ -294,6 +342,7 @@ int main(int argc, char **argv) {
     setenv_both("BIS_SHOW_FPS", "1");
     make_patterns();
     test_controller_and_stylus();
+    test_release_on_focus_loss_and_unplug();
     test_layouts();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     printf("OK - frontend (offscreen, virtual gamepad): controller, stylus, layouts\n");

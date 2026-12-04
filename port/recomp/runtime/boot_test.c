@@ -43,6 +43,7 @@ extern volatile int hostprof_active;
 #ifdef PLATFORM_SDL
 #include "frontend.h"
 #include "input_map.h"   /* BISR: input_map_xy_buffer */
+#include "bisr_io.h"     /* BISR: UTF-8 paths, atomic save */
 #endif
 
 /* Fehlersuche-Schalter, einmal beim Start gelesen (getenv ist zu langsam fuer heisse Pfade) */
@@ -1258,7 +1259,7 @@ void rc_mcr(CPU *c, int a, int b, int d, int e, uint32_t v) {
 static long load_file(const char *dir, const char *name, uint8_t *dst, long max) {
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
-    FILE *f = fopen(path, "rb");
+    FILE *f = bisr_fopen(path, "rb");   /* BISR: UTF-8 path on Windows */
     if (!f) { fprintf(stderr, "Kann %s nicht oeffnen\n", path); exit(2); }
     long n = (long)fread(dst, 1, (size_t)max, f);
     fclose(f);
@@ -1268,7 +1269,7 @@ static long load_file(const char *dir, const char *name, uint8_t *dst, long max)
 static void load_overlays(const char *dir) {
     char path[1024];
     snprintf(path, sizeof path, "%s/arm9_overlays/overlays.yaml", dir);
-    FILE *f = fopen(path, "r");
+    FILE *f = bisr_fopen(path, "r");
     if (!f) return;
     char line[256];
     int id = -1;
@@ -1490,11 +1491,7 @@ static void make_parent_dir(const char *path) {
         if (*p != '/' && *p != '\\') continue;
         char keep = *p;
         *p = 0;
-#ifdef _WIN32
-        _mkdir(buf);
-#else
-        mkdir(buf, 0755);
-#endif
+        bisr_mkdir(buf);   /* BISR: UTF-8 path on Windows */
         *p = keep;
     }
 }
@@ -1542,6 +1539,7 @@ static int take_options(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    bisr_utf8_args(&argc, &argv);   /* BISR: Windows paths outside the ANSI code page */
     restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;

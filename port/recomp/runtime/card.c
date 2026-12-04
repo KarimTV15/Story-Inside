@@ -13,6 +13,7 @@
 #include <string.h>
 #include "platform.h"
 #include "card.h"
+#include "bisr_io.h"
 
 static uint8_t *rom;
 static uint32_t rom_size;
@@ -24,7 +25,7 @@ const uint8_t *card_rom(void) { return rom; }
 uint32_t card_rom_size(void) { return rom_size; }
 
 int card_load_rom(const char *path) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = bisr_fopen(path, "rb");   /* BISR: UTF-8 path on Windows */
     if (!f) { fprintf(stderr, "Kann ROM %s nicht oeffnen\n", path); return 0; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);

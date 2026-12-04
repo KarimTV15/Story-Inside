@@ -513,7 +513,15 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
                 SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
         }
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
-        if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
+        if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            pad_removed(e.gdevice.which);
+            /* BISR: last controller gone: leave stylus mode, so no touch or overlay is left behind */
+            int any = 0;
+            for (int i = 0; i < MAX_PADS; i++) any |= pads[i] != NULL;
+            if (!any) stylus_init(&stylus);
+        }
+        /* BISR: focus lost (Alt+Tab) during a mouse drag: the button-up may never arrive */
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) mouse_touching = 0;
         if (e.type == SDL_EVENT_MOUSE_MOTION) mouse_seen_ns = SDL_GetTicksNS();   /* BISR */
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
             float lx, ly;
