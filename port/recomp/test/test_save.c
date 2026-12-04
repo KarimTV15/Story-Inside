@@ -86,7 +86,12 @@ static int phase_write(const char *path) {
     /* Out of range writes are refused without touching memory */
     request(WRITE_BACKUP, RAM_SRC, 0x1ff0, 0x20);
 
-    arm7_flush_save();
+    /* BISR 0.2.7: written by the per-frame check 10 frames after the last write, not before */
+    for (int i = 0; i < 9; i++) arm7_save_vblank();
+    FILE *early = fopen(path, "rb");
+    CHECK(early == NULL);
+    if (early) fclose(early);
+    arm7_save_vblank();
     FILE *f = fopen(path, "rb");
     CHECK(f != NULL);
     if (!f) return 1;
@@ -97,6 +102,18 @@ static int phase_write(const char *path) {
     int same = 1;
     for (uint32_t i = 0; i < 0x2000 && i < n; i++) same &= buf[i] == pattern(i);
     CHECK(same);
+
+    /* BISR 0.2.7: a game that writes every frame still gets its file written every 120 frames */
+    remove(path);
+    int written_at = -1;
+    for (int i = 0; i < 130 && written_at < 0; i++) {
+        request(WRITE_BACKUP, RAM_SRC, 0x0000, 1);
+        arm7_save_vblank();
+        FILE *g = fopen(path, "rb");
+        if (g) { fclose(g); written_at = i + 1; }
+    }
+    printf("  writing every frame: file written after %d frames\n", written_at);
+    CHECK(written_at == 120);
     return failures != 0;
 }
 

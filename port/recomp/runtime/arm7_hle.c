@@ -76,6 +76,7 @@ static uint32_t backup_size = 0x2000;
 static int backup_ready;
 static const char *backup_path;
 static int backup_dirty;
+static uint32_t backup_quiet_frames, backup_dirty_frames;   /* BISR 0.2.7: see arm7_save_vblank */
 
 void arm7_set_save_path(const char *path) { backup_path = path; }
 const char *arm7_get_save_path(void) { return backup_path; }
@@ -100,6 +101,21 @@ void arm7_flush_save(void) {
     if (bisr_write_file_atomic(backup_path, backup, backup_size)) { backup_dirty = 0; reported = 0; return; }
     if (!reported) fprintf(stderr, "  [arm7] Spielstand konnte nicht geschrieben werden: %s\n", backup_path);
     reported = 1;
+}
+
+/* BISR 0.2.7: once per frame. The game writes its save in many small card commands; the file
+ * is written as soon as they have stopped for 10 frames (~170 ms), instead of only every
+ * 2 seconds, so a crash or a killed process right after saving in game loses nothing. While
+ * the game keeps writing, the file is still updated at least every 120 frames. */
+void arm7_save_vblank(void) {
+    if (!backup_dirty) { backup_quiet_frames = backup_dirty_frames = 0; return; }
+    backup_quiet_frames++;
+    backup_dirty_frames++;
+    if (backup_quiet_frames >= 10 || backup_dirty_frames >= 120) {
+        arm7_flush_save();
+        if (!backup_dirty) backup_quiet_frames = backup_dirty_frames = 0;
+        else backup_dirty_frames = 0;   /* write failed: try again in 120 frames, not every frame */
+    }
 }
 
 static int backup_range_ok(uint32_t addr, uint32_t len) {
@@ -147,6 +163,7 @@ static void card_command(uint32_t data) {
         if (!backup_range_ok(dst, len)) { HLE(FEHLT, "ARM7 Karte: Spielstand schreiben ausserhalb des Speichers"); card_finish(0); return; }
         for (uint32_t i = 0; i < len; i++) backup[dst + i] = rd8(src + i);
         backup_dirty = 1;
+        backup_quiet_frames = 0;   /* BISR 0.2.7 */
         HLE(SIMULIERT, "ARM7 Karte: Spielstand schreiben/programmieren");
         card_finish(0);
         return;

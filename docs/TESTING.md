@@ -33,7 +33,7 @@ UndefinedBehaviorSanitizer, with leak detection on Linux. The SDL-based tests ne
 | `port_sched` | `test_sched.c` | Thread scheduler replacement |
 | `port_arm7_spi` | `test_arm7_spi.c` | Touch-screen auto-sampling, microphone, firmware settings |
 | `port_input_map` | `test_input_map.c` | Controller mapping, virtual stylus, screen layouts and touch mapping (`view_compute`) |
-| `port_save` | `test_save.c` | Save round trip through the card protocol, atomic save, recovery from interrupted saves, non-ASCII paths, **200 random process kills during saving** (POSIX) |
+| `port_save` | `test_save.c` | Save round trip through the card protocol, file written 10 frames after the last write (and every 120 frames while writing), atomic save, recovery from interrupted saves, non-ASCII paths, **200 random process kills during saving** (POSIX) |
 | `port_sound` | `test_sound.c` | Sound driver: pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, ties, envelopes, volume and pitch-bend arithmetic, interpolation, clipping, 10 minutes of playback, stop, the sample queue |
 | `port_sound_fuzz` | `test_sound_fuzz.c` | Sound driver with **random** banks, waves, sequences and commands (200 iterations in CI): memory safety, no hang, exact sample count, silence after stopping |
 | `port_frontend_sdl` | `test_frontend_sdl.c` | SDL frontend alone: controller, stylus, focus loss, unplugging, every layout (pixel checks of screenshots) |

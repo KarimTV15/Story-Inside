@@ -1035,7 +1035,7 @@ static void script_apply(void) {
 static void vblank(CPU *c) {
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
-    if (frames % 120 == 0) arm7_flush_save();   /* geänderten Spielstand regelmäßig sichern (nur mit --save) */
+    arm7_save_vblank();   /* BISR 0.2.7: Spielstand kurz nach dem Schreiben sichern (nur mit --save) */
     {   /* Fehlersuche: BIS_PROFILE_FROM=frame zählt "Häufigste" erst ab diesem Frame */
         static long long prof_from = -2;
         if (prof_from == -2) prof_from = getenv("BIS_PROFILE_FROM") ? atoll(getenv("BIS_PROFILE_FROM")) : -1;

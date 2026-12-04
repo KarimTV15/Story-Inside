@@ -37,6 +37,10 @@
   counted as an underrun on every start; a controller reported twice by SDL is opened only
   once; a fifth controller connected while four were in use is taken over when one of them
   is unplugged (it was ignored until reconnected); new `frontend_get_stats()` (totals for tests and diagnostics).
+- **Saves are written sooner**: the save file is now written 10 frames (~170 ms) after the
+  game's last write to its save memory, instead of at the next 2-second mark, so closing,
+  crashing or killing the program right after saving in game loses nothing; a game that
+  writes continuously still gets its file written every 2 s (unit-tested; untested in game).
 - **Saves**: if the save file has the wrong size and a complete temporary file from an
   interrupted later save exists, the complete one is used (a short save without one is
   still loaded and reported in game.log). New crash test: a process saving in a loop is
