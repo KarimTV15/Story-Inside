@@ -166,7 +166,7 @@ def module_hashes(config_text):
         elif key == "hash" and name is not None:
             if name in result:
                 raise ValueError(f"module {name} appears twice")
-            result[name] = value.lower()
+            result[name] = value.strip('"\'').lower()   # BISR 0.2.8: YAML quotes all-digit hashes
             name = None
     return result
 

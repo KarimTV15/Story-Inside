@@ -18,7 +18,7 @@ from abstract shapes (`scripts/make_icon.py`).
 
 * BISR's own code and the code of bis-recomp (GPL-3.0-only), see
   [CODE_PROVENANCE.md](CODE_PROVENANCE.md).
-* Game-specific metadata needed to translate the game (`port/config/eur`: names,
+* Game-specific metadata needed to translate the game (`port/config/eur`, and since 0.2.8 `port/config/usa`: names,
   addresses, relocations, module hashes; no code bytes, no assets). Its legal status is an
   open question, see below.
 * In the Windows zip only: unchanged third-party build tools (dsd, Ninja, SDL 3, Python with
@@ -90,6 +90,7 @@ effort. What downloading does *not* change, and what still applies:
 | GPLv3 §6 for the bundled GCC/binutils | **Resolved by design**: no longer bundled (see above). Not reviewed by a lawyer |
 | Licence texts for every bundled program | Checked against the pinned downloads; OpenSSL licence added. Verified by the project, not reviewed |
 | Is the game-specific metadata in `port/config/eur` (derived by analysing the game) free to distribute? | **Unresolved.** Distributed, like upstream does; needed for the build. See CODE_PROVENANCE.md |
+| Same for `port/config/usa` (0.2.8; generated from `config/eur` and a CC0-1.0 USA decompilation configuration) | **Unresolved**, same question. Its sources and merge rules are recorded in CODE_PROVENANCE.md |
 | Provenance of the envelope tables in upstream `sound.c` | Values verified identical to the open-source FeOS Sound System (fincs) / SSEQPlayer; where those took them from is undocumented. See CODE_PROVENANCE.md |
 | Other upstream-derived material (`hle.txt`, structure offsets, `port/docs/launcher.png`) | Reviewed in CODE_PROVENANCE.md; facts/addresses and an upstream screenshot without game artwork |
 | BISR's developers read NitroSDK source (unclear license) to learn message formats | Only interface facts used, no code copied; documented in CODE_PROVENANCE.md. Clean-room development cannot be claimed |

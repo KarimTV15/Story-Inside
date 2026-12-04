@@ -10,7 +10,7 @@ Inspected on 2026-12-03.
 |------|-----|--------|---------|--------|---------------|
 | bis-recomp | https://github.com/DenisTRW/bis-recomp | `ac5c1da6fec3ebfc24e769d1950a5f1139cbee54` | GPL-3.0 (v3 only: no "or later" grant) | EUR `CLJP` rev 0 | **Yes**: snapshot imported into `port/` (see below) |
 | mlbis-decomp | https://github.com/weaversworkshop/mlbis-decomp | `2125f575ff998d89a072ed3dd7d9ee95a5f80ce5` | CC0-1.0 | ARM9 main addresses match EUR `CLJP` (checked: `TP_Init` 0x0203f25c, `TPi_TpCallback` 0x0203efdc, `MIC_Init` 0x0203fac4, `startTouchSampling` 0x0201e380) | Symbol names/addresses consulted only |
-| bowsers-inside-story-decomp | https://github.com/istornz/bowsers-inside-story-decomp | `c161ec5009545a66ef797679ed21867a750f82b6` | CC0-1.0 | USA `CLJE` | Not used (different region) |
+| bowsers-inside-story-decomp | https://github.com/istornz/bowsers-inside-story-decomp | `c161ec5009545a66ef797679ed21867a750f82b6` | CC0-1.0 | USA `CLJE` (SHA-1 `099b07d55c43601c4866d475032ab9431356cc5d`, its `bis_usa.sha1`) | **0.2.8**: its `config/usa/arm9` (text: symbols, relocations, section lists, module hashes) is the input of `scripts/make_region_config.py`, which writes `port/config/usa/arm9` (see `docs/CODE_PROVENANCE.md`) |
 
 ## bis-recomp import
 
@@ -34,7 +34,7 @@ NitroSDK was read **only** to learn the ARM7<->ARM9 PXI message formats
 copied into BISR; its licensing status is unclear, so it must never be
 incorporated.
 
-## bowsers-inside-story-decomp dependencies (not used)
+## bowsers-inside-story-decomp dependencies (not used by BISR)
 
 dsd, objdiff, Metrowerks `mwccarm` via wibo, Docker.
 

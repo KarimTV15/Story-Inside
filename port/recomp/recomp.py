@@ -133,6 +133,31 @@ def load_symbols(cfg):
     return syms
 
 
+SYM_OFFSET_RE = re.compile(r"^\s*([A-Za-z_.$][\w.$]*)\s*(?:([+-])\s*(0[xX][0-9a-fA-F]+|\d+))?\s*$")
+
+
+def pool_value(text, syms):
+    """BISR 0.2.8: value of a literal-pool word given as a symbol, optionally with an offset.
+
+    dsd writes `symbol+offset` for relocations with an addend (`add:` in relocs.txt). The European
+    configuration has none, the USA one does (e.g. data_0205b7f0+0x8). Without the offset the
+    word was read as unsupported. Returns None if the text is not a known or address-named symbol."""
+    m = SYM_OFFSET_RE.match(text)
+    if not m:
+        return None
+    name, sign, off = m.groups()
+    if name in syms:
+        base = syms[name][0]
+    else:
+        am = re.search(r"([0-9a-fA-F]{8})$", name)
+        if not am:
+            return None
+        base = int(am.group(1), 16)
+    if off:
+        base = base + int(off, 0) if sign == "+" else base - int(off, 0)
+    return base & 0xFFFFFFFF
+
+
 # ---------------------------------------------------------------- Einlesen
 
 class Insn:
@@ -650,13 +675,9 @@ class Translator:
                 raise Unsupported(f"Pool {ops[1]}")
             v = self.f.pool[a]
             if isinstance(v, str):
-                if v in self.syms:
-                    v = self.syms[v][0]
-                else:
-                    m = re.search(r"([0-9a-fA-F]{8})$", v)
-                    if not m:
-                        raise Unsupported(f"Pool-Symbol {v}")
-                    v = int(m.group(1), 16)
+                v = pool_value(v, self.syms)
+                if v is None:
+                    raise Unsupported(f"Pool-Symbol {self.f.pool[a]}")
             if REGS.get(rt_name) == 15:
                 raise Unsupported("ldr pc aus Pool")
             return f"{self.reg(rt_name, insn, read=False)} = 0x{v:08x}u;"
