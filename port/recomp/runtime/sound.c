@@ -13,7 +13,9 @@
  * BISR 0.2.5: Modulation (LFO auf Tonhöhe/Lautstärke/Pan: 0xCA-0xCD, Verzögerung 0xE0),
  * Portamento (0xC9, 0xCE, 0xCF) und Tonhöhen-Sweep (0xE3), umgesetzt nach der öffentlich
  * dokumentierten Bedeutung der SSEQ-Befehle (nicht aus SDK-Quelltext; siehe
- * docs/AUDIO.md). Noch nicht: Capture, Befehle für Hüllkurven-Reset u. ä.
+ * docs/AUDIO.md). BISR 0.2.6: checked against SSEQPlayer (independent, BSD; behaviour only),
+ * master volume (command 23). Capture (echo/reverb, command 17) is not implemented because
+ * the game never starts it (SND_SetupCapture is not in its code; see docs/AUDIO.md).
  * Alles läuft im Takt der VBlanks des Spiels, also deterministisch. Speicherzugriffe gehen
  * an der Zeitmessung des ARM9 vorbei (der ARM7 läuft parallel). Siehe docs/sound.md.
  */
