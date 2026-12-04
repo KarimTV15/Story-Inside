@@ -256,12 +256,17 @@ jobs:
           Start-Sleep -Seconds 8
           Shot "launcher" "BISRMain"
           Stop-Process -Id $p.Id -Force
-          foreach ($page in @(@(1, "settings-display"), @(2, "settings-sound"), @(3, "settings-touchscreen"))) {
-            $p = Start-Process "$app/BISR.exe" -ArgumentList @($rom, "--settings-page", $page[0]) -PassThru
+          # BISR 0.2.8: every page of the redesigned window, and a small window (600x440) for small screens
+          foreach ($page in @("rom", "display", "touchscreen", "controller", "sound", "advanced", "about")) {
+            $p = Start-Process "$app/BISR.exe" -ArgumentList @($rom, "--page", $page) -PassThru
             Start-Sleep -Seconds 6
-            Shot $page[1] "BISRSettings"
+            Shot "page-$page" "BISRMain"
             Stop-Process -Id $p.Id -Force
           }
+          $p = Start-Process "$app/BISR.exe" -ArgumentList @($rom, "--window", "600", "440") -PassThru
+          Start-Sleep -Seconds 6
+          Shot "launcher-small" "BISRMain"
+          Stop-Process -Id $p.Id -Force
           Copy-Item dist/screenshots/launcher.png dist/launcher-screenshot.png -ErrorAction SilentlyContinue
       - name: Upload BISR-Windows-x64
         uses: actions/upload-artifact@v4

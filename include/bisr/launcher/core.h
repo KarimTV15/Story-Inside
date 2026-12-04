@@ -10,17 +10,20 @@
 #include <string_view>
 #include <vector>
 
+#include "bisr/rom/profiles.h"
+
 namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.7-preview";
+inline constexpr std::string_view kVersion = "0.2.8-preview";
 // bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
 // 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4);
 // 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
 // 6 = --devkit (downloaded compiler), corrected sound effects, master volume, F8 sound line (0.2.6);
-// 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7).
-inline constexpr int kBuildFormat = 8;   // BISR 0.2.8: per-release builds (setup_game.py BUILD_FORMAT)
+// 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7);
+// 8 = one build per release (profile eur/usa, extract/<release>) (0.2.8).
+inline constexpr int kBuildFormat = 8;   // must equal setup_game.py BUILD_FORMAT
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -81,13 +84,37 @@ struct SetupEvent {
 };
 SetupEvent parse_setup_line(std::string_view line);
 
+// ---------------------------------------------------------------- home screen (BISR 0.2.8)
+// What the home page shows: status chips, one headline, the next step, and which actions are
+// possible. Pure logic, so every combination is unit-tested.
+enum class ChipTone { Good, Warn, Bad, Info };
+struct StatusChip {
+    std::string label;
+    ChipTone tone;
+};
+struct HomeInput {
+    const rom::RomReport* rom = nullptr;   // null: no ROM selected (yet)
+    bool hashing = false, building = false, downloading = false, game_running = false;
+    bool last_build_failed = false;        // the last build in this session failed or was cancelled
+    BuildStatus build = BuildStatus::None;
+};
+struct HomeState {
+    std::vector<StatusChip> chips;
+    std::string headline;   // e.g. "Ready to play"
+    std::string next_step;  // one sentence: what to do now
+    bool can_select = false, can_build = false, can_play = false, can_cancel = false;
+    bool rebuild = false;   // label the build button "REBUILD"
+};
+bool rom_buildable(const rom::RomReport* rom);   // supported or alternate dump of a playable release
+HomeState home_state(const HomeInput& in);
+
 // ---------------------------------------------------------------- settings
 struct Setting {
     std::string_view key, label, help;
     std::vector<std::pair<std::string_view, std::string_view>> choices;   // value, label; first = default
-    std::string_view section = "General";   // BISR 0.2.4: page in the settings window
+    std::string_view section = "Advanced";   // page in the launcher (BISR 0.2.8: navigation pages)
 };
-// BISR 0.2.4: the settings window pages, in order
+// the settings pages, in navigation order
 const std::vector<std::string_view>& settings_sections();
 const std::vector<Setting>& settings_schema();
 

@@ -263,3 +263,127 @@ TEST_CASE("launcher: Windows argument quoting") {
     CHECK(quote_windows_arg("a\"b") == "\"a\\\"b\"");
     CHECK(quote_windows_arg("dir with space\\") == "\"dir with space\\\\\"");
 }
+
+// ---------------------------------------------------------------- BISR 0.2.8: home screen
+
+namespace {
+bisr::rom::RomReport report(const char* code, std::string_view sha1) {
+    bisr::rom::RomReport r;
+    bisr::rom::NdsHeader h;
+    h.game_code = code;
+    h.header_crc_valid = true;
+    r.header = h;
+    r.file_size = 134217728ull;
+    r.sha1 = std::string(sha1);
+    r.id = bisr::rom::identify(&*r.header, r.file_size, r.sha1);
+    return r;
+}
+bool has_chip(const HomeState& s, std::string_view label, ChipTone tone) {
+    for (const auto& c : s.chips)
+        if (c.label == label && c.tone == tone) return true;
+    return false;
+}
+} // namespace
+
+TEST_CASE("home: no ROM, hashing, invalid and other games") {
+    HomeInput in;
+    auto s = home_state(in);
+    CHECK(has_chip(s, "No ROM selected", ChipTone::Info));
+    CHECK(s.can_select);
+    CHECK(!s.can_build);
+    CHECK(!s.can_play);
+    in.hashing = true;
+    s = home_state(in);
+    CHECK(!s.can_select);
+    CHECK(has_chip(s, "Checking ROM", ChipTone::Info));
+    in.hashing = false;
+    bisr::rom::RomReport bad;
+    bad.error = "Reading the file failed.";
+    in.rom = &bad;
+    s = home_state(in);
+    CHECK(has_chip(s, "Invalid ROM", ChipTone::Bad));
+    CHECK(!s.can_build);
+    auto other = report("ABCD", "00");
+    in.rom = &other;
+    s = home_state(in);
+    CHECK(has_chip(s, "Not Bowser's Inside Story", ChipTone::Bad));
+    CHECK(!s.can_build);
+}
+
+TEST_CASE("home: European ROM through build, ready, running") {
+    auto eur = report("CLJP", kSha);
+    HomeInput in;
+    in.rom = &eur;
+    auto s = home_state(in);
+    CHECK(has_chip(s, "ROM recognised: Europe", ChipTone::Good));
+    CHECK(has_chip(s, "Supported", ChipTone::Good));
+    CHECK(has_chip(s, "Build required", ChipTone::Warn));
+    CHECK(!has_chip(s, "Untested in game", ChipTone::Warn));
+    CHECK(s.can_build);
+    CHECK(!s.can_play);
+    CHECK(!s.rebuild);
+    in.building = true;
+    s = home_state(in);
+    CHECK(has_chip(s, "Building", ChipTone::Info));
+    CHECK(s.can_cancel);
+    CHECK(!s.can_build);
+    CHECK(!s.can_select);
+    in.building = false;
+    in.last_build_failed = true;
+    s = home_state(in);
+    CHECK(has_chip(s, "Build failed", ChipTone::Bad));
+    CHECK(s.can_build);
+    in.last_build_failed = false;
+    in.build = BuildStatus::Ready;
+    s = home_state(in);
+    CHECK(has_chip(s, "Build completed", ChipTone::Good));
+    CHECK(has_chip(s, "Game ready", ChipTone::Good));
+    CHECK(s.can_play);
+    CHECK(s.rebuild);
+    CHECK(s.headline == "Ready to play");
+    in.build = BuildStatus::Outdated;
+    CHECK(has_chip(home_state(in), "Rebuild recommended", ChipTone::Warn));
+    in.game_running = true;
+    s = home_state(in);
+    CHECK(!s.can_play);
+    CHECK(!s.can_build);
+    CHECK(has_chip(s, "Game running", ChipTone::Info));
+}
+
+TEST_CASE("home: USA is buildable but always marked untested in game; Japan is not buildable") {
+    auto usa = report("CLJE", "099B07D55C43601C4866D475032AB9431356CC5D");
+    HomeInput in;
+    in.rom = &usa;
+    auto s = home_state(in);
+    CHECK(has_chip(s, "ROM recognised: USA", ChipTone::Good));
+    CHECK(has_chip(s, "Untested in game", ChipTone::Warn));
+    CHECK(s.can_build);
+    CHECK(s.next_step.find("has not been played") != std::string::npos);
+    auto usa_alt = report("CLJE", "1111111111111111111111111111111111111111");
+    in.rom = &usa_alt;
+    s = home_state(in);
+    CHECK(has_chip(s, "Code checked during build", ChipTone::Warn));
+    CHECK(s.can_build);
+    auto jpn = report("CLJJ", "00");
+    in.rom = &jpn;
+    s = home_state(in);
+    CHECK(has_chip(s, "Not supported yet", ChipTone::Bad));
+    CHECK(!s.can_build);
+    CHECK(!s.can_play);
+}
+
+TEST_CASE("launcher: settings pages match the navigation") {
+    const auto& sec = settings_sections();
+    REQUIRE(sec.size() == 5);
+    CHECK(sec[0] == "Display");
+    CHECK(sec[1] == "Touchscreen");
+    CHECK(sec[2] == "Controller");
+    CHECK(sec[3] == "Sound");
+    CHECK(sec[4] == "Advanced");
+    for (auto page : sec) {
+        int n = 0;
+        for (const auto& st : settings_schema()) n += st.section == page ? 1 : 0;
+        CHECK(n >= 1);
+        CHECK(n <= 12);   // short pages (they scroll on small screens)
+    }
+}

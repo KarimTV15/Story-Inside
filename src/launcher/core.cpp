@@ -172,6 +172,96 @@ const char* to_string(BuildStatus s) {
     return "?";
 }
 
+// ---------------------------------------------------------------- home screen (BISR 0.2.8)
+
+bool rom_buildable(const rom::RomReport* r) {
+    return r && r->error.empty() && r->id.profile && r->id.profile->playable &&
+           (r->id.status == rom::RomStatus::Supported || r->id.status == rom::RomStatus::AlternateDump);
+}
+
+HomeState home_state(const HomeInput& in) {
+    HomeState s;
+    const bool busy = in.hashing || in.building || in.downloading;
+    s.can_select = !busy;
+    s.can_cancel = in.building;
+    auto chip = [&](std::string label, ChipTone tone) { s.chips.push_back({std::move(label), tone}); };
+
+    if (in.hashing) {
+        chip("Checking ROM", ChipTone::Info);
+        s.headline = "Checking your ROM";
+        s.next_step = "Reading the file and computing its checksums. This takes a few seconds.";
+        return s;
+    }
+    const rom::RomReport* r = in.rom;
+    if (!r) {
+        chip("No ROM selected", ChipTone::Info);
+        s.headline = "Select your ROM";
+        s.next_step = "Click SELECT ROM or drop your own Bowser's Inside Story ROM (.nds) onto this window. "
+                      "BISR only reads it.";
+        return s;
+    }
+    if (!r->error.empty() || r->id.status == rom::RomStatus::Invalid) {
+        chip("Invalid ROM", ChipTone::Bad);
+        s.headline = "This file cannot be used";
+        s.next_step = r->error.empty() ? r->id.reason : r->error;
+        return s;
+    }
+    if (r->id.status == rom::RomStatus::Unknown) {
+        chip("Not Bowser's Inside Story", ChipTone::Bad);
+        s.headline = "This is another game";
+        s.next_step = r->id.reason;
+        return s;
+    }
+    const auto* p = r->id.profile;
+    chip(std::string("ROM recognised") + (p ? ": " + std::string(p->region) : std::string()), ChipTone::Good);
+    if (!rom_buildable(r)) {
+        chip("Not supported yet", ChipTone::Bad);
+        s.headline = "Recognised, but BISR cannot build it";
+        s.next_step = r->id.reason;
+        return s;
+    }
+    if (r->id.status == rom::RomStatus::Supported) chip("Supported", ChipTone::Good);
+    else chip("Code checked during build", ChipTone::Warn);
+    if (!p->tested_in_game) chip("Untested in game", ChipTone::Warn);
+
+    const bool built = in.build == BuildStatus::Ready || in.build == BuildStatus::Outdated;
+    s.rebuild = built;
+    s.can_build = !busy && !in.game_running;
+    s.can_play = built && !busy && !in.game_running;
+    if (in.building) {
+        chip("Building", ChipTone::Info);
+        s.headline = "Building the PC version";
+        s.next_step = "This takes a few minutes and happens once per ROM. You can cancel at any time.";
+    } else if (in.downloading) {
+        chip("Downloading compiler", ChipTone::Info);
+        s.headline = "Getting the compiler";
+        s.next_step = "Downloading and checking w64devkit; the build continues afterwards.";
+    } else if (in.last_build_failed && !built) {
+        chip("Build failed", ChipTone::Bad);
+        s.headline = "The build did not finish";
+        s.next_step = "The reason is shown under Build and in the log. Fix it and click BUILD GAME again.";
+    } else if (!built) {
+        chip("Build required", ChipTone::Warn);
+        s.headline = "Ready to build";
+        s.next_step = "Click BUILD GAME. BISR translates the game from your ROM on this PC (a few minutes, once).";
+    } else {
+        chip("Build completed", ChipTone::Good);
+        if (in.build == BuildStatus::Outdated) chip("Rebuild recommended", ChipTone::Warn);
+        chip("Game ready", ChipTone::Good);
+        s.headline = in.game_running ? "The game is running" : "Ready to play";
+        s.next_step = in.game_running ? "Close the game window to return here. Your progress is saved by the game."
+                      : in.build == BuildStatus::Outdated
+                          ? "Click PLAY. Rebuilding with this BISR version is recommended."
+                          : "Click PLAY.";
+    }
+    if (in.game_running) chip("Game running", ChipTone::Info);
+    if (!p->tested_in_game && !in.building) {
+        s.next_step += " The " + std::string(p->region) + " release has not been played with BISR yet: please "
+                       "report what works and what does not.";
+    }
+    return s;
+}
+
 // ---------------------------------------------------------------- build steps
 
 const std::vector<Stage>& build_stages() {
@@ -256,23 +346,24 @@ const std::vector<Setting>& settings_schema() {
         {"ff_mode", "Fast forward key", "Hold Tab, or press Tab to switch on and off.",
          {{"hold", "Hold"}, {"toggle", "Toggle"}}},
         {"pad_layout", "Controller buttons", "Position: like the DS (Xbox B = DS A). Label: by printed name.",
-         {{"position", "By position"}, {"label", "By label"}}, "Touchscreen / Accessibility"},
+         {{"position", "By position"}, {"label", "By label"}}, "Controller"},
         {"stylus_speed", "Stylus speed", "Controller stylus cursor speed (R3 switches stylus mode).",
          {{"4", "Normal"}, {"2", "Slow"}, {"3", "Medium"}, {"6", "Fast"}, {"8", "Very fast"}},
-         "Touchscreen / Accessibility"},
+         "Touchscreen"},
         {"stylus_precise", "Stylus precision", "Fine: small stick movements move the cursor slowly.",
-         {{"1", "Fine"}, {"0", "Linear"}}, "Touchscreen / Accessibility"},
+         {{"1", "Fine"}, {"0", "Linear"}}, "Touchscreen"},
         {"touch_assist", "Touch assists", "Stylus mode: X taps rapidly, Y draws circles at the cursor.",
-         {{"1", "On"}, {"0", "Off"}}, "Touchscreen / Accessibility"},
+         {{"1", "On"}, {"0", "Off"}}, "Touchscreen"},
         {"cursor", "Stylus cursor", "Auto: shown in stylus mode and for 2 s after it moved.",
-         {{"auto", "Auto"}, {"always", "Always"}, {"never", "Never"}}, "Touchscreen / Accessibility"},
+         {{"auto", "Auto"}, {"always", "Always"}, {"never", "Never"}}, "Touchscreen"},
         {"hints", "On-screen hints", "Short control hints in stylus mode and when the game wants the microphone.",
-         {{"1", "On"}, {"0", "Off"}}, "Touchscreen / Accessibility"},
-        {"language", "Language", "Game language (European version). Takes effect when the game starts.",
+         {{"1", "On"}, {"0", "Off"}}, "Touchscreen"},
+        {"language", "Language", "Game text language, for releases with several languages (the European one has five). "
+                                 "Takes effect when the game starts.",
          {{"english", "English"}, {"french", "Fran\xC3\xA7" "ais"}, {"german", "Deutsch"}, {"italian", "Italiano"},
           {"spanish", "Espa\xC3\xB1" "ol"}}},
         {"vsync", "VSync", "Sync the picture to the monitor (no tearing). Off: paced by the sound.",
-         {{"0", "Off"}, {"1", "On"}}},
+         {{"0", "Off"}, {"1", "On"}}, "Display"},
         {"show_fps", "Show FPS", "Game rate, drawn frames, frame time; sound queue, delay, underruns (F8). "
                                  "The game always runs at the DS rate (59.8 Hz).",
          {{"1", "On"}, {"0", "Off"}}},
@@ -289,7 +380,8 @@ const std::vector<Setting>& settings_schema() {
 }
 
 const std::vector<std::string_view>& settings_sections() {
-    static const std::vector<std::string_view> s{"General", "Display", "Sound", "Touchscreen / Accessibility"};
+    // BISR 0.2.8: one page each in the launcher's navigation
+    static const std::vector<std::string_view> s{"Display", "Touchscreen", "Controller", "Sound", "Advanced"};
     return s;
 }
 
