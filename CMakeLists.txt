@@ -12,6 +12,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(BISR_BUILD_TESTS "Build BISR unit tests" ON)
 option(BISR_BUILD_TOOLS "Build BISR command-line tools" ON)
 option(BISR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(BISR_SANITIZE "Build everything with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
+if(BISR_SANITIZE AND NOT MSVC)
+    # BISR 0.2.7: CI job "Linux sanitizers" runs all tests like this; any report fails the test
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
 
 function(bisr_set_warnings target)
     if(MSVC)

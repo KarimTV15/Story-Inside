@@ -68,6 +68,42 @@ jobs:
           path: build/frontend_shots/*.bmp
           if-no-files-found: warn
 
+  linux-sanitizers:
+    # BISR 0.2.7: all tests (incl. the sound driver fuzz test and the SDL frontend with the
+    # dummy drivers) under AddressSanitizer + UndefinedBehaviorSanitizer
+    name: Linux sanitizers (ASan + UBSan)
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-${{ env.SDL_VERSION }}-ubuntu-headless-v1
+      - name: Build SDL3 (headless)
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b release-${SDL_VERSION} https://github.com/libsdl-org/SDL sdl-src
+          cmake -S sdl-src -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DCMAKE_INSTALL_PREFIX=$HOME/sdl3
+          cmake --build sdl-build --parallel 2
+          cmake --install sdl-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBISR_SANITIZE=ON -DCMAKE_PREFIX_PATH=$HOME/sdl3
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Tests under the sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --timeout 1200
+
   macos:
     name: macOS (Clang, SDL3)
     needs: guard

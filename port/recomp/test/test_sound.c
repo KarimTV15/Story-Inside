@@ -399,6 +399,36 @@ static void test_long_run_and_stop(void) {
     CHECK(silent);
 }
 
+/* BISR 0.2.7: a stopped sequence's notes fade out with the volume they had, even when a new
+ * sequence takes over the same track slot at once (before 0.2.7 they took the new track's
+ * volume: here 0, so they were cut off). */
+static void test_release_after_track_reuse(void) {
+    w8(BANK + 0x48, 100);   /* slow release (~1.6 s) */
+    static const uint8_t a[] = { 0x3c, 0x7f, 0x00, 0x80, 0x7f, 0x80, 0x7f, 0xff };   /* endless note */
+    int n;
+    int16_t *s = play_lr(a, sizeof a, 20, &n);
+    double before = peak(s, (n - 547) * 2, n * 2);   /* last frame, both channels */
+    free(s);
+    static const uint8_t b[] = { 0xc1, 0x00, 0x80, 0x7f, 0x80, 0x7f, 0xff };   /* track volume 0, wait */
+    memcpy(&mem[SEQ + 0x100 - 0x02000000u], b, sizeof b);
+    w32(CMDL + 0, CMDL + 0x20); w32(CMDL + 4, 1); w32(CMDL + 8, 0);                 /* STOP_SEQ 0 */
+    w32(CMDL + 0x20, 0); w32(CMDL + 0x24, 0); w32(CMDL + 0x28, 0);                  /* START_SEQ 0 */
+    w32(CMDL + 0x2c, SEQ); w32(CMDL + 0x30, 0x100); w32(CMDL + 0x34, BANK);
+    sound_command_list(CMDL);
+    int16_t tmp[4096 * 2], left[2048];
+    int k, m = 0;
+    for (int f = 0; f < 2; f++) {   /* the new sequence's first tick comes ~5 ms into frame 1 */
+        sound_vblank();
+        while ((k = sound_take_samples(tmp, 4096)) > 0)
+            for (int i = 0; i < k && m < 2048; i++) left[m++] = tmp[i * 2];
+    }
+    double after = peak(left, m / 2, m);   /* second frame */
+    CHECK(before > 1000);
+    CHECK(after > before * 0.6);   /* still fading, not cut off */
+    stop_player0();
+    w8(BANK + 0x48, 127);
+}
+
 static void test_queue(void) {
     /* every sample is handed out once; a small max returns exactly max */
     const uint8_t seq[] = { 60, 127, 0x81, 0x40, 0xff };
@@ -435,8 +465,9 @@ int main(void) {
     test_master_volume();
     test_tie_restarts_lfo();
     test_long_run_and_stop();
+    test_release_after_track_reuse();
     test_queue();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, queue");
+    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, queue");
     return 0;
 }

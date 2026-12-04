@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added / fixed (develop) - 0.2.7-preview, in progress (untested in game)
+- **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
+  test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:
+  - sample data was read past the end of main memory when a wave's length reached beyond
+    it (the mixer reads through one host pointer; main RAM is a mirrored 4 MiB array).
+    Channels are now limited to the bytes that are really there;
+  - 8-bit PCM samples were converted with a left shift of a negative value, and sequence
+    variable shifts (0xB5) by 16 bits or more were undefined behaviour in C;
+  - tempo × tempo ratio could overflow; SKIP_SEQ had no upper bound;
+  - a tied note could retune a stream channel that had taken over its channel;
+  - an unusable wave (missing, or format above 2) stopped the note that held the channel
+    it was going to use;
+  - notes of a stopped sequence took over the volume, pan and mute of whatever new
+    sequence reused their track slot (e.g. were cut off). They now keep fading with their
+    own values, as in SSEQPlayer.
+- **CI**: new job *Linux sanitizers* runs every test with AddressSanitizer,
+  UndefinedBehaviorSanitizer and leak detection (`-DBISR_SANITIZE=ON`).
+
 ### Added / fixed (develop) - 0.2.6-preview "sound, compiler download, legal" (untested in game)
 - **Echo**: investigated, not added. The game never starts the DS capture units
   that make echo/reverb (`SND_SetupCapture` is not in its code; only NitroSystem's

@@ -94,6 +94,9 @@ typedef struct {
     int lfo_delay_left;
     int sweep_pitch, sweep_len, sweep_cnt;   /* 1/64 Halbton; Treiber-Takte, bzw. Ticks (sweep_manual) */
     int sweep_manual;               /* BISR 0.2.6: portamento time 0: counted per sequence tick */
+    int detached;                   /* BISR 0.2.7: track freed; keep the values below */
+    int last_db, last_pan;          /* BISR 0.2.7: track-derived volume and pan (for detached notes) */
+    int params_set;                 /* BISR 0.2.7: chan_params has run at least once */
 } Chan;
 static Chan ch[16];
 static uint16_t locked;
@@ -108,9 +111,27 @@ static void set_period(Chan *c, uint32_t period) {
     c->step = period ? ((uint64_t)16756991u << 32) / ((uint64_t)period * MIX_RATE) : 0;
 }
 /* Datenzeiger und Längen in Samples nach dem Einrichten eines Kanals */
+/* BISR 0.2.7: how many of `want` bytes from `addr` lie contiguously in host memory. The
+ * mixer reads samples through one host pointer; main RAM is a 4 MiB array reached through a
+ * mirror mask, so a sample near its end with a too-large length (or one in another memory
+ * area) would be read past the end of the array. Found by test_sound_fuzz. */
+static uint32_t host_span(uint32_t addr, const uint8_t *host, uint32_t want) {
+    if (!host || !want) return 0;
+    if (addr + (want - 1) >= addr && platform_mem(addr + (want - 1)) == host + (want - 1)) return want;
+    uint32_t lo = 1, hi = want - 1;   /* byte 0 is valid; find the last contiguous one */
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo + 1) / 2;
+        if (addr + (mid - 1) >= addr && platform_mem(addr + (mid - 1)) == host + (mid - 1)) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
 static void chan_prepare(Chan *c) {
     c->host = c->data ? platform_mem(c->data) : NULL;
     uint32_t total = c->loop_start + c->length;
+    if (total < c->loop_start) total = 0xffffffffu;           /* BISR 0.2.7: no wrap-around */
+    total = host_span(c->data, c->host, total);                /* BISR 0.2.7 */
+    if (c->loop_start > total) c->loop_start = total;
     if (c->format == 2) {
         c->total_s = total > 4 ? (total - 4) * 2 : 0;
         c->loop_s = c->loop_start > 4 ? (c->loop_start - 4) * 2 : 0;
@@ -311,11 +332,13 @@ static void note_on(Track *t, int key, int vel, int len) {
     int prio = P->prio + t->prio; if (prio > 255) prio = 255;
     int i = chan_free_for(in.type, prio, (uint16_t)(P->allow & t->chmask));
     if (i < 0) return;
+    /* BISR 0.2.7: check the wave before taking the channel (an unusable wave used to stop the
+     * note that held the channel); SWAV formats are 0-2 (PCM8, PCM16, ADPCM) */
+    uint32_t w = in.type == 1 ? bank_wave(P->bank, &in) : 0;
+    if (in.type == 1 && (!w || m8(w) > 2)) return;
     Chan *c = &ch[i];
     memset(c, 0, sizeof *c);
     if (in.type == 1) {
-        uint32_t w = bank_wave(P->bank, &in);
-        if (!w) return;
         c->format = m8(w); c->loop = m8(w + 1) ? 1 : 2;
         c->base_period = m16(w + 4);
         c->data = w + 12;
@@ -345,16 +368,38 @@ static void note_on(Track *t, int key, int vel, int len) {
     if (t->tie) t->tie_chan = i;
 }
 
+static void chan_params(Chan *c, int lfo, int sweep);   /* BISR 0.2.7 */
 static void release_track_notes(int track, int hard) {
-    for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0 && ch[i].track == track) {
+    for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0 && !ch[i].detached && ch[i].track == track) {
         if (hard) ch[i].active = 0; else ch[i].env_phase = ENV_RELEASE;
     }
+}
+/* BISR 0.2.7: a track is freed (sequence ended or stopped). Its notes keep fading out with
+ * the volume, pan and pitch they had, and no longer follow the track slot, which a new
+ * sequence may take over at once (as SSEQPlayer does: released channels lose their track). */
+static void free_track(int track) {
+    release_track_notes(track, 0);
+    for (int i = 0; i < 16; i++) {
+        Chan *c = &ch[i];
+        if (!c->active || c->owner < 0 || c->detached || c->track != track) continue;
+        if (!c->params_set) chan_params(c, 0, c->sweep_len > 0 ? c->sweep_pitch : 0);   /* not yet updated */
+        c->detached = 1;
+    }
+    tr[track].used = 0;
 }
 
 /* Lautstärke, Pan, Tonhöhe und Hüllkurve eines Sequencer-Kanals (einmal pro Treiber-Takt) */
 static void chan_update(Chan *c) {
     Track *t = &tr[c->track];
-    Player *P = &pl[c->owner];
+    if (c->detached) {   /* BISR 0.2.7: only the envelope continues */
+        if (c->env_phase == ENV_RELEASE) { c->env -= c->release_rate; if (c->env <= ENV_MIN) { c->active = 0; return; } }
+        int db = c->last_db + (c->env >> 7);
+        if (db > 0) db = 0;
+        double g = gain_of_db(db < DB_MIN ? DB_MIN : db);
+        c->gain_l = g * (127 - c->last_pan) / 127.0;
+        c->gain_r = g * c->last_pan / 127.0;
+        return;
+    }
     switch (c->env_phase) {
     case ENV_ATTACK:
         c->env = -((-c->env * c->attack) >> 8);
@@ -376,14 +421,25 @@ static void chan_update(Chan *c) {
         sweep = (int)((int64_t)c->sweep_pitch * (c->sweep_len - c->sweep_cnt) / c->sweep_len);
         if (!c->sweep_manual) c->sweep_cnt++;   /* manual: counted in track_tick */
     }
+    chan_params(c, lfo, sweep);
+}
+
+/* volume, pan and pitch of a sequencer note from its track and player (BISR 0.2.7: split out
+ * of chan_update so a note can be detached from its track before its first update) */
+static void chan_params(Chan *c, int lfo, int sweep) {
+    Track *t = &tr[c->track];
+    Player *P = &pl[c->owner];
+    c->params_set = 1;
     int db = db_of(c->velocity) + db_of(t->volume) + db_of(t->volume2) + db_of(P->volume)
              + (c->env >> 7) + t->ext_volume + P->ext_fader + (t->mod_type == 1 ? lfo : 0);
     if (t->mute) db = DB_MIN;
+    c->last_db = db - (c->env >> 7);   /* BISR 0.2.7 */
     if (db > 0) db = 0;   /* BISR 0.2.6: the driver clamps the total to full volume (tremolo cannot boost) */
     double g = gain_of_db(db < DB_MIN ? DB_MIN : db);
     int pan = (int)t->pan + t->ext_pan + c->inst_pan - 64 + (t->mod_type == 2 ? lfo : 0);
     if (pan < 0) pan = 0;
     if (pan > 127) pan = 127;
+    c->last_pan = pan;   /* BISR 0.2.7 */
     c->gain_l = g * (127 - pan) / 127.0;
     c->gain_r = g * pan / 127.0;
     int pitch = (c->key - c->base_key) * 64 + (t->bend * t->bend_range * 64) / 128 + t->ext_pitch
@@ -426,7 +482,7 @@ static void track_init(Track *t, int p, uint32_t base, uint32_t pc) {
 
 static void player_stop(int p) {
     Player *P = &pl[p];
-    for (int i = 0; i < 16; i++) if (P->track[i] >= 0) { release_track_notes(P->track[i], 0); tr[P->track[i]].used = 0; P->track[i] = -1; }
+    for (int i = 0; i < 16; i++) if (P->track[i] >= 0) { free_track(P->track[i]); P->track[i] = -1; }
     P->active = P->prepared = P->paused = 0;
 }
 
@@ -455,7 +511,7 @@ static int track_tick(Track *t) {
     int ti = (int)(t - tr);
     for (int i = 0; i < 16; i++) {   /* Notenlängen */
         Chan *c = &ch[i];
-        if (!c->active || c->owner < 0 || c->track != ti) continue;
+        if (!c->active || c->owner < 0 || c->detached || c->track != ti) continue;
         if (c->env_phase != ENV_RELEASE && c->length_ticks > 0 && --c->length_ticks == 0) c->env_phase = ENV_RELEASE;
         if (c->sweep_manual && c->sweep_cnt < c->sweep_len) c->sweep_cnt++;   /* BISR 0.2.6 */
     }
@@ -475,7 +531,7 @@ static int track_tick(Track *t) {
             int key = cmd + t->transpose;
             if (key < 0) key = 0;
             if (key > 127) key = 127;
-            if (t->tie && t->tie_chan >= 0 && ch[t->tie_chan].active && ch[t->tie_chan].track == ti) {
+            if (t->tie && t->tie_chan >= 0 && ch[t->tie_chan].active && ch[t->tie_chan].owner >= 0 && !ch[t->tie_chan].detached && ch[t->tie_chan].track == ti) {   /* BISR 0.2.7: owner: not a stream channel */
                 Chan *c = &ch[t->tie_chan];
                 c->key = key; c->velocity = vel;   /* gebundene Note: nur umstimmen */
                 note_sweep_start(t, c, key, 0);    /* BISR 0.2.6: glide (if on) and restart the LFO */
@@ -519,7 +575,10 @@ static int track_tick(Track *t) {
             case 0xb2: set_var(t->player, v, (int16_t)(cur - x)); break;
             case 0xb3: set_var(t->player, v, (int16_t)(cur * x)); break;
             case 0xb4: if (x) set_var(t->player, v, (int16_t)(cur / x)); break;
-            case 0xb5: set_var(t->player, v, (int16_t)(x >= 0 ? cur << x : cur >> -x)); break;
+            case 0xb5: {   /* BISR 0.2.7: shifts of 16+ bits were undefined behaviour in C */
+                int32_t r = x >= 0 ? (x >= 16 ? 0 : (int32_t)((uint32_t)(uint16_t)cur << x))
+                                   : (x <= -15 ? (cur < 0 ? -1 : 0) : cur >> -x);
+                set_var(t->player, v, (int16_t)r); break; }
             case 0xb6: {
                 int neg = x < 0; if (neg) x = -x;
                 int32_t r = (int32_t)((snd_rand() * (uint32_t)(x + 1)) >> 16);
@@ -597,7 +656,7 @@ static void player_step(int p) {
     for (int i = 0; i < 16; i++) {
         int t = P->track[i];
         if (t < 0) continue;
-        if (track_tick(&tr[t])) { release_track_notes(t, 0); tr[t].used = 0; P->track[i] = -1; } else alive++;
+        if (track_tick(&tr[t])) { free_track(t); P->track[i] = -1; } else alive++;
     }
     P->ticks++;
     if (!alive) player_stop(p);
@@ -609,7 +668,7 @@ static void sequencer_frame(void) {
         Player *P = &pl[p];
         if (!P->active || P->prepared || P->paused) continue;
         while (P->tempo_counter >= 240 && P->active) { P->tempo_counter -= 240; player_step(p); }
-        if (P->active) P->tempo_counter = (uint16_t)(P->tempo_counter + ((P->tempo * P->tempo_ratio) >> 8));
+        if (P->active) P->tempo_counter = (uint16_t)(P->tempo_counter + (((uint32_t)P->tempo * P->tempo_ratio) >> 8));   /* BISR 0.2.7: no int overflow */
     }
     for (int i = 0; i < 16; i++) if (ch[i].active && ch[i].owner >= 0) chan_update(&ch[i]);
 }
@@ -689,7 +748,7 @@ static void run_command(uint32_t id, const uint32_t *a) {
     case 2: player_prepare((int)a[0], a[1], a[2], a[3]); break;                                            /* PREPARE_SEQ */
     case 3: if (a[0] < PLAYERS) pl[a[0]].prepared = 0; break;                                              /* START_PREPARED_SEQ */
     case 4: if (a[0] < PLAYERS) pl[a[0]].paused = a[1] != 0; break;                                        /* PAUSE_SEQ */
-    case 5: if (a[0] < PLAYERS) for (uint32_t k = 0; k < a[1] && pl[a[0]].active; k++) player_step((int)a[0]); break;   /* SKIP_SEQ */
+    case 5: if (a[0] < PLAYERS) for (uint32_t k = 0; k < a[1] && k < 65536u && pl[a[0]].active; k++) player_step((int)a[0]); break;   /* SKIP_SEQ (BISR 0.2.7: bounded) */
     case 6: {                                                                                              /* PLAYER_PARAM */
         if (a[0] >= PLAYERS) break;
         Player *P = &pl[a[0]];
@@ -820,7 +879,7 @@ static int chan_sample_raw(Chan *c, int *alive, int *prev) {
     if (!d) { *alive = 0; return 0; }
     /* BISR: the sample before s; at the loop start after a wrap that is the last sample */
     uint32_t ps = s == c->loop_s && c->looped && c->total_s ? c->total_s - 1 : s > 0 ? s - 1 : s;
-    if (c->format == 0) { *prev = (int8_t)d[ps] << 8; return (int8_t)d[s] << 8; }
+    if (c->format == 0) { *prev = (int8_t)d[ps] * 256; return (int8_t)d[s] * 256; }   /* BISR 0.2.7: was << 8 on a negative value (undefined) */
     if (c->format == 1) {
         *prev = (int16_t)(d[ps * 2] | d[ps * 2 + 1] << 8);
         return (int16_t)(d[s * 2] | d[s * 2 + 1] << 8);
