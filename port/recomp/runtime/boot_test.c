@@ -1677,6 +1677,8 @@ int main(int argc, char **argv) {
     /* Nur beim echten Spielen (kein Frame-Limit) und nur bei einem Fehler offen lassen;
      * Testläufe mit Frame-Limit sollen sich selbst beenden. */
     if (!frame_limit && strcmp(stop_reason, "Fenster geschlossen") != 0) frontend_wait_close(stop_reason);
+    else frontend_shutdown();   /* BISR 0.2.7: close the sound device, controllers and window properly */
+    printf("BISR: normal exit\n");
 #endif
     return 0;
 }

@@ -106,6 +106,9 @@ static uint64_t ff_frame;
 /* BISR: statistics for the FPS display */
 static uint64_t stat_t0, stat_presents, stat_underruns, stat_frame_ns_sum, stat_last_present_ns;
 static uint64_t stat_dropped;          /* BISR 0.2.6: frames of sound dropped (queue far too full) */
+/* BISR 0.2.7: run totals for frontend_get_stats (the stat_* above restart every second) */
+static FrontendStats totals;
+static int audio_primed;               /* sound has been queued once: an empty queue is an underrun */
 static int show_hints = 1;           /* BISR: BIS_HINTS, on-screen control hints */
 static char stat_text[160];
 static char stat_audio[160];         /* BISR 0.2.6: second line of the F8 display (sound) */
@@ -138,6 +141,8 @@ int frontend_init(void) {
     stat_text[0] = stat_audio[0] = audio_error[0] = 0;
     audio_device_frames = audio_device_rate = audio_fade_in = 0;
     SDL_memset(&host_in, 0, sizeof host_in);
+    SDL_memset(&totals, 0, sizeof totals);   /* BISR 0.2.7 */
+    audio_primed = 0;
     if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 0; }
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) fprintf(stderr, "Controller: %s\n", SDL_GetError());
     {
@@ -426,6 +431,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
         if (stat_last_present_ns) stat_frame_ns_sum += t - stat_last_present_ns;
         stat_last_present_ns = t;
         stat_presents++;
+        totals.presents++;
     }
 
     /* Ton dieses Bildes weitergeben. Liegt schon viel in der Warteschlange (Spiel lief
@@ -436,8 +442,16 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
         if (ff_active) { n = 0; audio_fade_in = AUDIO_FADE_SAMPLES; }   /* BISR: no sped-up sound while fast forwarding */
         if (audio && n) {
             int queued = SDL_GetAudioStreamQueued(audio);
-            if (queued == 0) {
+            /* BISR 0.2.7: the queue is also empty before the very first frame; that is not an
+             * underrun (it made every start report one) */
+            if (queued == 0 && !audio_primed) {
+                int frames = audio_buffer_frames / 2;
+                static int16_t lead_in[32728 / 60 * 8 * 2];
+                SDL_PutAudioStreamData(audio, lead_in, (int)(32728 / 60) * 4 * frames);
+                audio_fade_in = AUDIO_FADE_SAMPLES;
+            } else if (queued == 0) {
                 stat_underruns++;   /* BISR: counted for the FPS display */
+                totals.underruns++;
                 /* BISR: the sound ran dry (the PC was too slow for a moment). Restart with
                  * half the cushion of silence, so one slow frame gives one short gap
                  * instead of a crackle on every following frame. */
@@ -449,8 +463,12 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
             if (queued < (int)AUDIO_TARGET_BYTES * 3) {   /* Notbremse: weit mehr als das Polster */
                 audio_apply_fade(buf, n);
                 SDL_PutAudioStreamData(audio, buf, n * 4);
+                audio_primed = 1;
+                totals.samples_queued += (uint64_t)n;
+                for (int i = 0; i < n * 2; i++) if (buf[i]) { totals.nonzero_samples++; break; }
             } else {
                 stat_dropped++;
+                totals.dropped++;
                 audio_fade_in = AUDIO_FADE_SAMPLES;
             }
         }
@@ -519,6 +537,9 @@ int frontend_save_screenshot(const char *path) {
 }
 
 static void pad_added(SDL_JoystickID id) {
+    /* BISR 0.2.7: SDL reports controllers that are already connected at start-up too; never
+     * open one twice (it would count double and stay "held" in a second slot after unplug) */
+    for (int i = 0; i < MAX_PADS; i++) if (pads[i] && SDL_GetGamepadID(pads[i]) == id) return;
     for (int i = 0; i < MAX_PADS; i++) {
         if (pads[i]) continue;
         pads[i] = SDL_OpenGamepad(id);
@@ -668,6 +689,20 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
 }
 
 void frontend_host_input(HostInput *out) { *out = host_in; }
+
+/* BISR 0.2.7: run totals and window state, for the ROM-free whole-application test */
+void frontend_get_stats(FrontendStats *out) {
+    *out = totals;
+    out->audio_open = audio != NULL;
+    out->layout = (int)screen_layout;
+    out->overlay_visible = overlay_wanted();
+    out->screen_swap = screen_swap;
+    out->show_fps = show_fps;
+    out->fullscreen = win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+    out->window_w = out->window_h = out->output_w = out->output_h = 0;
+    if (win) SDL_GetWindowSize(win, &out->window_w, &out->window_h);
+    if (ren) SDL_GetCurrentRenderOutputSize(ren, &out->output_w, &out->output_h);
+}
 
 void frontend_shutdown(void) {
     for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_CloseGamepad(pads[i]); pads[i] = NULL; }

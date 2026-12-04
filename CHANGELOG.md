@@ -23,6 +23,19 @@
   uses the DS hardware's 7-bit steps and divider (≤ 0.12 dB difference above -24 dB,
   coarser like the DS for very quiet notes). Three new synthetic checks fail on the
   0.2.6 code.
+- **Whole-application test without a ROM** (`port_whole_app`, `port_whole_app_immersive`,
+  `test/romfree/harness_main.c`): the complete windowed runtime is built with a synthetic
+  stand-in for the game (no game code or data) and run with SDL's offscreen video and dummy
+  audio drivers. It checks start-up, a tone through the sound driver to the audio device
+  (exact sample count, no underruns), the rendered colours of both screens in a screenshot,
+  two virtual controllers (input reaches the emulated KEYINPUT register within 1 frame;
+  unplugging releases held buttons), F8/F9/F10/F11, six window sizes down to 1×1,
+  minimise/restore, a mouse touch, frame pacing over 500 frames, and that closing the window
+  ends the program normally. This proves nothing about the game itself.
+- **Frontend**: closing the window now shuts down the sound device, controllers and window
+  properly instead of leaving that to the operating system; the very first sound frame was
+  counted as an underrun on every start; a controller reported twice by SDL is opened only
+  once; new `frontend_get_stats()` (totals for tests and diagnostics).
 - **Saves**: if the save file has the wrong size and a complete temporary file from an
   interrupted later save exists, the complete one is used (a short save without one is
   still loaded and reported in game.log). New crash test: a process saving in a loop is

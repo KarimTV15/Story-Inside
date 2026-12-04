@@ -70,6 +70,49 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
             if(WIN32)
                 target_link_libraries(bis_pc_romfree PRIVATE winmm)
             endif()
+            # BISR 0.2.7: ROM-free whole-application test: the complete windowed runtime with a
+            # synthetic rc_main instead of the game (port/recomp/test/romfree/harness_main.c)
+            set(BISR_HARNESS_SOURCES ${BISR_RT_SOURCES})
+            list(REMOVE_ITEM BISR_HARNESS_SOURCES ${BISR_PORT_DIR}/test/romfree/stubs.c)
+            add_executable(bis_pc_harness ${BISR_HARNESS_SOURCES} ${BISR_RT}/frontend_sdl.c
+                           ${BISR_PORT_DIR}/test/romfree/harness_main.c)
+            bisr_port_c_options(bis_pc_harness)
+            target_include_directories(bis_pc_harness PRIVATE ${BISR_PORT_DIR}/test/romfree)
+            target_compile_definitions(bis_pc_harness PRIVATE PLATFORM_SDL)
+            target_link_libraries(bis_pc_harness PRIVATE SDL3::SDL3)
+            if(WIN32)
+                target_link_libraries(bis_pc_harness PRIVATE winmm)
+            endif()
+            # synthetic stand-ins for the extracted game files and the ROM (no game data)
+            set(BISR_HARNESS_DIR ${CMAKE_CURRENT_BINARY_DIR}/harness)
+            foreach(f arm9.bin itcm.bin dtcm.bin)
+                file(WRITE ${BISR_HARNESS_DIR}/extract/eur/arm9/${f} "")
+            endforeach()
+            string(REPEAT "BISR synthetic test file, not a ROM. " 64 BISR_HARNESS_ROM)
+            file(WRITE ${BISR_HARNESS_DIR}/synthetic.nds "${BISR_HARNESS_ROM}")
+            if(APPLE)
+                set(BISR_HARNESS_VIDEO dummy)
+            else()
+                set(BISR_HARNESS_VIDEO offscreen)
+            endif()
+            add_test(NAME port_whole_app
+                     COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
+                             --save ${BISR_HARNESS_DIR}/bis.sav 5000)
+            set_tests_properties(port_whole_app PROPERTIES
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_SCALE=2;BIS_NO_RESTART=1;BISR_HARNESS_SHOT=${BISR_HARNESS_DIR}/shot.bmp"
+                PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
+                FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
+                TIMEOUT 300)
+            # the same in the default layout of new installs (immersive 16:9), started in fullscreen
+            add_test(NAME port_whole_app_immersive
+                     COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
+                             --save ${BISR_HARNESS_DIR}/bis.sav 5000)
+            set_tests_properties(port_whole_app_immersive PROPERTIES
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_LAYOUT=immersive;BIS_OVERLAY=auto;BIS_FULLSCREEN=1;BIS_NO_RESTART=1"
+                PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
+                FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
+                TIMEOUT 300)
+
             # BISR: frontend integration test (offscreen video, virtual gamepad, no ROM)
             add_executable(bis_test_frontend_sdl ${BISR_PORT_DIR}/test/test_frontend_sdl.c
                            ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)

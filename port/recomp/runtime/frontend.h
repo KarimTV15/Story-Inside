@@ -16,6 +16,16 @@ int frontend_poll(uint16_t *keys, uint16_t *xy);
 struct HostInput;
 void frontend_host_input(struct HostInput *out);
 void frontend_pace(void);
+/* BISR 0.2.7: run totals and window state (ROM-free whole-application test, diagnostics) */
+typedef struct FrontendStats {
+    uint64_t presents;          /* frames drawn */
+    uint64_t samples_queued;    /* sample pairs handed to the sound device */
+    uint64_t nonzero_samples;   /* frames whose sound was not pure silence */
+    uint64_t underruns, dropped;
+    int audio_open, layout, screen_swap, show_fps, overlay_visible, fullscreen;
+    int window_w, window_h, output_w, output_h;
+} FrontendStats;
+void frontend_get_stats(FrontendStats *out);
 /* BISR: Fenster, Ton und Controller schliessen (vor einem Neustart) */
 void frontend_shutdown(void);                                        /* auf 60 Bilder/s bremsen */
 /* Lauf beendet (z. B. Absturz): letztes Bild stehen lassen, Grund im Titel, bis das Fenster zu ist */
