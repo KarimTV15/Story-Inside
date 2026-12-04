@@ -506,9 +506,17 @@ static void io_write(uint32_t a, uint32_t v, int size) {
  * sich mehrmals pro Bild auf solche Zeilen – kam er nur einmal pro Frame, brauchte jeder
  * Spielschritt drei Frames (Ruckeln). */
 static int vcount_line(void) { return io[5] | ((io[4] >> 7) & 1) << 8; }
+#ifdef PLATFORM_SDL
+static int present_pending, present_mode_vblank;   /* BISR 0.2.9: see present_frame */
+static uint64_t present_count, present_at_line0;
+static void present_frame(void);
+#endif
 static void line_event(void) {
     next_line_at += LINE_LEN;
     cur_line = (cur_line + 1) % 263;
+#ifdef PLATFORM_SDL
+    if (cur_line == 0 && present_pending) { present_at_line0++; present_frame(); }   /* BISR 0.2.9 */
+#endif
     if (cur_line == vcount_line()) {
         io[4] |= 4;
         if (io[4] & 0x20) { HLE(ORIGINAL, "VCount-Interrupt in der eingestellten Bildzeile"); irq_pending_extra |= 4; }
@@ -527,6 +535,9 @@ static int halt_to_vcount(void) {
     if (lyc >= 263) return 0;
     int d_lyc = (lyc - cur_line + 263) % 263, d_vb = (192 - cur_line + 263) % 263;
     if (d_lyc == 0 || d_lyc >= d_vb) return 0;
+#ifdef PLATFORM_SDL
+    if (present_pending && cur_line >= 192 && lyc < 192) { present_at_line0++; present_frame(); }   /* BISR 0.2.9: passes line 0 */
+#endif
     cur_line = lyc;
     next_line_at = mem_accesses + LINE_LEN;
     io[4] |= 4;
@@ -1032,7 +1043,63 @@ static void script_apply(void) {
     arm7_spi_set_input(&hi);
 }
 
+#ifdef PLATFORM_SDL
+/* BISR 0.2.9: WHEN the picture is taken.
+ * On the DS the frame shown after a VBlank is drawn line by line from line 0 on, with the OAM,
+ * scroll and blend registers as the game's VBlank code has just set them, and with the 3D image
+ * the game finished before that VBlank (swapped at the VBlank, rendered during the next frame).
+ * Until 0.2.8 BISR drew the 2D layers at the very START of VBlank, before the game's VBlank
+ * code ran, but already with the new 3D image: sprites and backgrounds were one frame older
+ * than the 3D layer, so 2D sprites jittered against 3D-drawn parts whenever the camera or
+ * an object moved. Now the frame is taken when line 0 is reached, or earlier when the game
+ * goes to sleep until the next VBlank before that (nothing can change in between).
+ * BIS_PRESENT=vblank restores the old moment, for comparison. */
+static void present_frame(void) {
+    present_pending = 0;
+    present_count++;
+    /* Echtzeit: Bild zeigen, Tastatur lesen, auf 60 Bilder/s bremsen */
+    static uint32_t top[256 * 192], bottom[256 * 192];
+    Gfx2D g = { io, pal, oam, gpu3d_frame() };
+    unsigned missing = 0;
+    int a_on_top = (io16(0x304) >> 15) & 1;
+    platform_inhibit_irq++;
+    render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
+    render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
+    frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
+    {   /* BISR 0.2.9: save file status in the window (errors stay until a write succeeds) */
+        static unsigned seen_serial;
+        const char *msg;
+        unsigned serial;
+        int err = arm7_save_status(&msg, &serial);
+        if (serial != seen_serial) { seen_serial = serial; frontend_notice(msg, err); }
+    }
+    frontend_present(top, bottom);
+    if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
+    {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
+        HostInput hi;
+        frontend_host_input(&hi);
+        arm7_spi_set_input(&hi);
+        /* BISR: the first touches go to the log with what the game's touch buffer holds
+         * (samplingBufs, 0x0205bac4 in EUR per mlbis-decomp), to diagnose touch problems */
+        static int was_down, logged;
+        if (hi.touch_down != was_down && logged < 12) {
+            const uint8_t *b = ptr(0x0205bac4u);
+            fprintf(stderr, "  [touch] %s x=%d y=%d auto=%d game buffer %02x%02x %02x%02x %02x%02x %02x%02x\n",
+                    hi.touch_down ? "down" : "up", hi.touch_x, hi.touch_y, arm7_spi_tp_auto_active(),
+                    b[1], b[0], b[3], b[2], b[5], b[4], b[7], b[6]);
+            logged++;
+        }
+        was_down = hi.touch_down;
+    }
+    frontend_pace();
+    platform_inhibit_irq--;
+}
+#endif
+
 static void vblank(CPU *c) {
+#ifdef PLATFORM_SDL
+    if (present_pending) present_frame();   /* BISR 0.2.9: the game waited for VBlank before line 0 */
+#endif
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
     arm7_save_vblank();   /* BISR 0.2.7: Spielstand kurz nach dem Schreiben sichern (nur mit --save) */
@@ -1056,44 +1123,9 @@ static void vblank(CPU *c) {
     script_apply();
 #endif
 #ifdef PLATFORM_SDL
-    {
-        /* Echtzeit: Bild zeigen, Tastatur lesen, auf 60 Bilder/s bremsen */
-        static uint32_t top[256 * 192], bottom[256 * 192];
-        Gfx2D g = { io, pal, oam, gpu3d_frame() };
-        unsigned missing = 0;
-        int a_on_top = (io16(0x304) >> 15) & 1;
-        platform_inhibit_irq++;
-        render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
-        render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
-        frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
-        {   /* BISR 0.2.9: save file status in the window (errors stay until a write succeeds) */
-            static unsigned seen_serial;
-            const char *msg;
-            unsigned serial;
-            int err = arm7_save_status(&msg, &serial);
-            if (serial != seen_serial) { seen_serial = serial; frontend_notice(msg, err); }
-        }
-        frontend_present(top, bottom);
-        if (!frontend_poll(&keys_in, &keys_xy)) { platform_inhibit_irq--; stop("Fenster geschlossen"); }
-        {   /* BISR: Maus als Touchscreen, Taste/Knopf als Mikrofon */
-            HostInput hi;
-            frontend_host_input(&hi);
-            arm7_spi_set_input(&hi);
-            /* BISR: the first touches go to the log with what the game's touch buffer holds
-             * (samplingBufs, 0x0205bac4 in EUR per mlbis-decomp), to diagnose touch problems */
-            static int was_down, logged;
-            if (hi.touch_down != was_down && logged < 12) {
-                const uint8_t *b = ptr(0x0205bac4u);
-                fprintf(stderr, "  [touch] %s x=%d y=%d auto=%d game buffer %02x%02x %02x%02x %02x%02x %02x%02x\n",
-                        hi.touch_down ? "down" : "up", hi.touch_x, hi.touch_y, arm7_spi_tp_auto_active(),
-                        b[1], b[0], b[3], b[2], b[5], b[4], b[7], b[6]);
-                logged++;
-            }
-            was_down = hi.touch_down;
-        }
-        frontend_pace();
-        platform_inhibit_irq--;
-    }
+    /* BISR 0.2.9: shown at line 0 of the next frame (present_frame), see there */
+    if (present_mode_vblank) present_frame();
+    else present_pending = 1;
 #endif
     /* BISR: ARM7-Ersatz für Touchscreen (Auto-Abtastung) und Mikrofon */
     platform_inhibit_irq++;
@@ -1597,6 +1629,13 @@ int main(int argc, char **argv) {
     if (argc <= 3) mem_budget = UINT64_MAX;
     dump_every = 0;
     if (!frontend_init()) return 3;
+    {   /* BISR 0.2.9 */
+        const char *pm = getenv("BIS_PRESENT");
+        present_mode_vblank = pm && !strcmp(pm, "vblank");
+        fprintf(stderr, "  [video] frames are shown %s\n", present_mode_vblank
+                ? "at the start of VBlank (BIS_PRESENT=vblank, timing before 0.2.9)"
+                : "at line 0 after the game's VBlank work, with the matching 3D image");
+    }
 #endif
 
     /* Funktionstabelle sortieren */
@@ -1664,6 +1703,10 @@ int main(int argc, char **argv) {
     hostprof_start();   /* Fehlersuche: BIS_HOSTPROF=datei (Rechenzeit auf dem PC) */
     sched_run(&cpu, BOOT_THREAD_KEY, boot_entry, NULL);
     hostprof_stop();
+#ifdef PLATFORM_SDL
+    fprintf(stderr, "  [video] %llu frames shown, %llu of them when line 0 was reached\n",
+            (unsigned long long)present_count, (unsigned long long)present_at_line0);
+#endif
     /* Spielstand sichern (nur mit --save). BISR 0.2.9: with retries; if it still fails, the
      * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
     int save_ok = arm7_flush_save_final();

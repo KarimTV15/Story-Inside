@@ -178,7 +178,7 @@ void rc_main(CPU *c) {
     set_colors(0);
     frames(5);
     frontend_get_stats(&st);
-    CHECK(st.presents >= 5);
+    CHECK(st.presents >= 4);   /* 0.2.9: a frame is shown at the start of the next one */
     CHECK(window() != NULL);
     printf("harness: started, audio device %s, window %dx%d, output %dx%d\n", st.audio_open ? "open" : "NOT open",
            st.window_w, st.window_h, st.output_w, st.output_h);

@@ -30,8 +30,25 @@ Saving (owner's report with the real ROM: "saving does not work"):
   close before the timed write, reload in a new process, checksums), a blocked save folder
   (error reported, data kept, written after the fix), Windows file locked by another program,
   wrap-around, unsupported erase, the window notice.
+Sprites (owner's report with the real ROM: "sprites glitching"; causes found by reading the
+renderer, none of the changes has been checked in the game yet):
+- `port/recomp/runtime/boot_test.c` (BISR): frame timing. The 2D screens were drawn at the
+  start of VBlank, before the game's VBlank handler had written the new OAM/scroll values,
+  while the 3D image was already the new one, so 2D was one frame behind 3D (sprites on
+  3D scenes shook or slid). A frame is now drawn and shown when line 0 of the next frame
+  starts, like the real LCD. `BIS_PRESENT=vblank` restores the old timing for comparison;
+  `[video]` lines in the log say which timing ran.
+- `port/recomp/runtime/render2d.c` (BISR): features that were not drawn at all and now are:
+  rotated/scaled (affine) sprites incl. double size, bitmap sprites (1D and 2D mapping,
+  alpha), sprite Y/X wrap-around at the screen edges, windows WIN0/WIN1/OBJ window
+  (layers and effects per area), mosaic (BG and sprites), affine and extended backgrounds
+  (8-bit maps, 16-bit maps with extended palettes, 256-colour and direct-colour bitmaps).
+  Display mode 6 (large bitmap) is still not drawn.
+- Tests: `test_render2d.c` (synthetic VRAM/OAM: placement, movement, determinism, wrap,
+  OAM order/priority, affine identity/scale/rotation/double size, bitmap sprites, windows,
+  mosaic, affine/extended BGs).
 
- "robustness and test harness" (untested in game)
+### Added / fixed (develop) - 0.2.7-preview "robustness and test harness" (untested in game)
 - **Sound driver robustness** (`sound.c`, BISR: comments), found with a new random-input
   test (`test_sound_fuzz.c`, synthetic data) under AddressSanitizer/UBSan:
   - sample data was read past the end of main memory when a wave's length reached beyond

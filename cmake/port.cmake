@@ -144,6 +144,11 @@ bisr_port_c_options(bis_test_sound_fuzz)
 add_test(NAME port_sound_fuzz COMMAND bis_test_sound_fuzz 200)
 
 # ---- BISR: text speed flag logic (clMesWin::advanceText hook)
+# ---- BISR 0.2.9: 2D renderer with synthetic VRAM/OAM (sprites, affine, windows, mosaic, BGs)
+add_executable(bis_test_render2d ${BISR_PORT_DIR}/test/test_render2d.c ${BISR_RT}/render2d.c ${BISR_RT}/vram.c)
+bisr_port_c_options(bis_test_render2d)
+add_test(NAME port_render2d COMMAND bis_test_render2d)
+
 add_executable(bis_test_text_speed ${BISR_PORT_DIR}/test/test_text_speed.c ${BISR_RT}/text_speed.c)
 bisr_port_c_options(bis_test_text_speed)
 add_test(NAME port_text_speed COMMAND bis_test_text_speed)
