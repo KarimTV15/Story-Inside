@@ -33,3 +33,7 @@ void bisr_set_error(const char *text);
 void bisr_sleep_ms(unsigned ms);
 /* Windows: how long a replace blocked by another program is retried (default 1000 ms) */
 void bisr_set_replace_patience_ms(unsigned ms);
+
+/* BISR 0.3.0: on a crash (Windows exception, POSIX signal) print "BISR CRASH: ..." to stderr,
+ * call report (last functions, save) and on Windows write a minidump into %BISR_CRASH_DIR%. */
+void bisr_install_crash_handler(void (*report)(const char *what));

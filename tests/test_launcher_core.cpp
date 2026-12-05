@@ -279,6 +279,11 @@ TEST_CASE("launcher: save status after a game session (0.2.9)") {
     CHECK(m5.find("could NOT write") != std::string::npos);
     CHECK(m5.find("[save]") != std::string::npos);
     CHECK(game_end_message(7, first, first).find("code 7") != std::string::npos);
+    // BISR 0.3.0: a crash (Windows exception code) names the crash report
+    const auto crash = game_end_message(static_cast<int>(0xC0000005u), first, first);
+    CHECK(crash.find("crashed") != std::string::npos);
+    CHECK(crash.find("0xC0000005") != std::string::npos);
+    CHECK(crash.find("bisr-crash") != std::string::npos);
     write(save, "short");
     CHECK(describe_save(snapshot_save(save)).find("5 bytes") != std::string::npos);
     fs::remove_all(d);

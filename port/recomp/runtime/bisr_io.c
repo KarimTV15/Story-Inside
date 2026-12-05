@@ -1,4 +1,7 @@
 /* BISR: UTF-8 file paths and crash-safe file replacement (see bisr_io.h). */
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE   /* BISR 0.3.0: sigaltstack, SA_ONSTACK (crash report) */
+#endif
 #include "bisr_io.h"
 
 #include <stdlib.h>
@@ -193,3 +196,83 @@ long bisr_read_file(const char *path, void *buf, size_t max, size_t expect) {
     fclose(f);
     return n;
 }
+
+/* ---------------------------------------------------------------- BISR 0.3.0: crash report */
+
+static void (*crash_report)(const char *what);
+static volatile int crashed;
+
+#ifdef _WIN32
+#include <dbghelp.h>   /* types only: MiniDumpWriteDump is looked up at run time (no extra link library) */
+typedef BOOL (WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
+                                   PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
+
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
+    if (crashed++) return EXCEPTION_CONTINUE_SEARCH;
+    char what[160];
+    snprintf(what, sizeof what, "Windows exception 0x%08lx at %p", (unsigned long)ep->ExceptionRecord->ExceptionCode,
+             ep->ExceptionRecord->ExceptionAddress);
+    fprintf(stderr, "\nBISR CRASH: %s\n", what);
+    fflush(stderr);
+    if (crash_report) crash_report(what);
+    /* minidump next to game.log (BISR.exe sets BISR_CRASH_DIR); no game data beyond what is in
+     * memory, so the player decides whether to share it */
+    const wchar_t *dir = _wgetenv(L"BISR_CRASH_DIR");
+    HMODULE dbg = dir ? LoadLibraryW(L"dbghelp.dll") : NULL;
+    minidump_fn dump = dbg ? (minidump_fn)(void (*)(void))GetProcAddress(dbg, "MiniDumpWriteDump") : NULL;
+    if (dump) {
+        wchar_t path[1024];
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        _snwprintf(path, 1023, L"%ls\\bisr-crash-%04u%02u%02u-%02u%02u%02u.dmp", dir, t.wYear, t.wMonth, t.wDay,
+                   t.wHour, t.wMinute, t.wSecond);
+        path[1023] = 0;
+        HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            MINIDUMP_EXCEPTION_INFORMATION mei = { GetCurrentThreadId(), ep, FALSE };
+            BOOL ok = dump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, &mei, NULL, NULL);
+            CloseHandle(f);
+            char *n = narrow(path);
+            fprintf(stderr, "BISR CRASH: %s %s\n", ok ? "minidump written:" : "minidump FAILED:", n ? n : "?");
+            free(n);
+        }
+    }
+    fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;   /* ends the process with the exception code */
+}
+
+void bisr_install_crash_handler(void (*report)(const char *what)) {
+    crash_report = report;
+    SetUnhandledExceptionFilter(crash_filter);
+}
+#else
+#include <signal.h>
+
+static void crash_signal(int sig) {
+    if (!crashed++) {
+        char what[64];
+        snprintf(what, sizeof what, "signal %d", sig);
+        fprintf(stderr, "\nBISR CRASH: %s\n", what);
+        if (crash_report) crash_report(what);
+        fflush(stderr);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void bisr_install_crash_handler(void (*report)(const char *what)) {
+    crash_report = report;
+    static char alt[65536];   /* the report also works after a stack overflow */
+    stack_t ss = { 0 };
+    ss.ss_sp = alt;
+    ss.ss_size = sizeof alt;
+    sigaltstack(&ss, NULL);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = crash_signal;
+    sa.sa_flags = SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+    for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaction(sigs[i], &sa, NULL);
+}
+#endif

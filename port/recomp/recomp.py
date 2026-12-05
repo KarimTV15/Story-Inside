@@ -269,6 +269,70 @@ def find_extra_entries(funcs, syms):
                 if g.addr < a < g.end:
                     EXTRA_ENTRY[(mod, a)] = g.name
                     break
+    find_hidden_entries(funcs, syms)
+
+
+SPLIT_ENTRY = {}   # BISR 0.3.0: (Modul, Adresse) -> Funktion; versteckte Einstiege, siehe unten
+
+
+def _ends_flow(insn):
+    """BISR 0.3.0: True if the instruction never continues with the next one (unconditional
+    return, jump or branch)."""
+    base, d = parse_mnemonic(insn.mn)
+    if d.get("cond", "al") != "al":
+        return False
+    ops = insn.ops.replace(" ", "").lower()
+    if base == "b":
+        return True
+    if base == "bx":
+        return True
+    if base == "ldm" and "pc" in ops.split("{", 1)[-1]:
+        return True
+    if insn.mn == "pop" and "pc" in ops:
+        return True
+    if base in ("mov", "ldr", "add", "sub") and ops.startswith("pc,"):
+        return True
+    return False
+
+
+def find_hidden_entries(funcs, syms):
+    """BISR 0.3.0: code right after an unconditional return or branch that no branch of the
+    function reaches is the start of another function that dsd merged into this one, because
+    nothing points at it with a relocation. The game reaches such functions through function
+    pointers (C++ vtables whose slots dsd left without relocation, since the target was no known
+    function). Example, found in the owner's game.log (EU and USA config alike): ov004's
+    vtable 0x0210fbf0 slot +8 = 0x020d13c8, inside func_ov004_020d13b8 (size 0x50); every
+    update() of those objects was skipped ("kein Ziel fuer 0x020d13c8").
+    These addresses get an entry (rc_<f>__at) and a row in the table of indirect-call targets,
+    so a call through a pointer now runs the code. Calls that never happen cost nothing."""
+    for f in funcs:
+        mod = module_of(f, syms)
+        if not f.insns:
+            continue
+        referenced = set()
+        for insn in f.insns:
+            for m in re.finditer(r"\.L_([0-9a-fA-F]{8})", insn.ops):
+                referenced.add(int(m.group(1), 16))
+        for v in f.pool.values():
+            if isinstance(v, str):
+                m = re.search(r"\.L_([0-9a-fA-F]{8})$", v)
+                if m:
+                    referenced.add(int(m.group(1), 16))
+        in_table = False
+        for prev, insn in zip(f.insns, f.insns[1:]):
+            # jump tables ("add pc, ..." followed by a row of b): the rows are reached by pc
+            pops = prev.ops.replace(" ", "").lower()
+            if pops.startswith("pc,") and not prev.mn.startswith("ldm"):
+                in_table = True
+            elif not prev.mn.startswith("b") or prev.mn.startswith(("bl", "bx")):
+                in_table = False
+            if in_table or not _ends_flow(prev):
+                continue
+            a = insn.addr
+            if a in referenced or (mod, a) in FUNC_AT or (mod, a) in EXTRA_ENTRY:
+                continue
+            EXTRA_ENTRY[(mod, a)] = f.name
+            SPLIT_ENTRY[(mod, a)] = f.name
 
 
 class Translator:
@@ -582,7 +646,10 @@ class Translator:
                     return self.jumptable(ops[2].strip(), insn)
                 except Unsupported:
                     pass   # ohne erkennbare Grenze: allgemeiner berechneter Sprung (unten)
-            if ops[1].strip() == "pc" and op in ("add", "sub"):
+            # BISR 0.3.0: also through another register, e.g. "add pc, ip, r3, lsl #0x2" (a table
+            # of branches whose address is in ip). It was left as a TODO, i.e. skipped: the
+            # owner's game.log counted it 1908 times (with as many fall-throughs).
+            if op in ("add", "sub") and not S:
                 # Ziele über die ganze Funktion: z. B. die Division 0x0204536c springt
                 # bis zu 0x150 Bytes weit in eine ausgerollte Schleife
                 # Im ARM-Modus ignoriert die Hardware die unteren 2 Bits des neuen pc
@@ -973,6 +1040,16 @@ def main():
                     protos.append(f"void {cname(fn.name).replace('rc_', 'rc_orig_', 1)}(CPU *c);")
                     protos.append(f"void {hle[fn.name][0]}(CPU *c);")
                 table.append((mod, fn.addr, cname(fn.name), fn.name))
+                # BISR 0.3.0: entries inside functions (branch targets from other functions and
+                # hidden entries, see find_hidden_entries) as targets of indirect calls
+                if fn.name not in hle:
+                    for (m2, a), owner in sorted(EXTRA_ENTRY.items()):
+                        if owner != fn.name or m2 != mod:
+                            continue
+                        w = f"{cname(fn.name)}__e{a:08x}"
+                        fh.write(f"void {w}(CPU *c) {{ {cname(fn.name)}__at(c, 0x{a:08x}u); }}\n")
+                        protos.append(f"void {w}(CPU *c);")
+                        table.append((mod, a, w, f"{fn.name}+0x{a - fn.addr:x}"))
     (out / "funcs.h").write_text("#pragma once\n#include \"recomp.h\"\n\n" + "\n".join(protos) + "\n")
     with open(out / "functable.c", "w", encoding="utf-8") as fh:
         fh.write('#include "recomp.h"\n#include "funcs.h"\n\n')
@@ -988,6 +1065,7 @@ def main():
     print(f"Befehle: {stats['insns']}, übersetzt: {ok} ({100 * ok / max(1, stats['insns']):.2f} %)")
     print(f"HLE-Ersatz: {stats['hle']} Funktionen")
     print(f"Warteschleifen (rc_spin): {len(SPIN_LOOPS)}")
+    print(f"Versteckte Einstiege (BISR 0.3.0, ueber Zeiger erreichbar): {len(SPLIT_ENTRY)}")
     print("Häufigste TODOs:")
     for k, v in todo_total.most_common(20):
         print(f"  {v:7}  {k}")

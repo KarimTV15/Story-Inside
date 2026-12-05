@@ -1532,7 +1532,9 @@ void play() {
                              g.game_running_since_reset ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     const auto args = play_command_args(g.build_state, g.rom_path, save, g.settings);
     // Soft reset in the game: it exits with 75 and BISR starts it again (see on_game_done).
-    const std::wstring env = std::wstring(L"BISR_RESTART_EXIT=1") + L'\0';
+    // BISR 0.3.0: BISR_CRASH_DIR: where the game writes a minidump if it crashes (next to game.log)
+    const std::wstring env = std::wstring(L"BISR_RESTART_EXIT=1") + L'\0' + L"BISR_CRASH_DIR=" +
+                             g.paths.logs().wstring() + L'\0';
     HANDLE proc = start_process(g.build_state.exe, args, g.build_state.exe.parent_path(), out, nullptr, env);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!proc) {

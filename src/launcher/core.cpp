@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -584,6 +585,15 @@ std::string describe_save(const SaveSnapshot& s) {
 
 std::string game_end_message(int exit_code, const SaveSnapshot& before, const SaveSnapshot& after) {
     const bool changed = after.exists && (!before.exists || before.size != after.size || before.mtime != after.mtime);
+    // BISR 0.3.0: a Windows exception ends the process with its code (0xC0000005 ...)
+    if ((static_cast<unsigned>(exit_code) & 0xF0000000u) == 0xC0000000u) {
+        char code[16];
+        std::snprintf(code, sizeof code, "0x%08X", static_cast<unsigned>(exit_code));
+        return std::string("The game crashed (Windows exception ") + code + "). " +
+               (changed ? "The save file was written during this session. " : "") +
+               "BISR keeps the last good save. Please report logs\\game.log and the crash dump "
+               "logs\\bisr-crash-*.dmp (the dump contains the game's memory, share it only if you want to).";
+    }
     switch (exit_code) {
     case 0:
         return changed ? "Game closed. The save file was written during this session."

@@ -153,6 +153,7 @@ static void io_count(uint32_t a, int write) {
 }
 
 static uint32_t unmapped_count;
+static const char *current_fn_name(void);   /* BISR 0.3.0: for the [mem] report */
 static void unmapped(const char *op, uint32_t a) {
     if ((a >> 24) == 0x08 || (a >> 24) == 0x09 || (a >> 24) == 0x0a) {
         HLE(SIMULIERT, "GBA-Slot leer (liefert 0 statt Open-Bus)");
@@ -164,7 +165,7 @@ static void unmapped(const char *op, uint32_t a) {
         return;
     }
     HLE(FEHLT, "Zugriff auf nicht nachgebildeten Speicher");
-    if (unmapped_count++ < 15) fprintf(stderr, "  [mem] %s ungemappt 0x%08x\n", op, a);
+    if (unmapped_count++ < 15) fprintf(stderr, "  [mem] %s ungemappt 0x%08x (in %s)\n", op, a, current_fn_name());
 }
 
 /* ---- I/O-Register */
@@ -824,15 +825,37 @@ void rc_enter(CPU *c, uint32_t addr) {
     }
 }
 
+static const char *current_fn_name(void) { return fn_name(ring[(ring_pos - 1) & 63]); }
 int platform_is_function(uint32_t addr) { return find_fn(addr) != NULL; }
 
+/* BISR 0.3.0: the loaded function that contains addr (for "no target" reports) */
+static FnInfo *fn_containing(uint32_t addr) {
+    addr &= ~1u;
+    unsigned lo = 0, hi = nfns;
+    while (lo < hi) { unsigned m = (lo + hi) / 2; if (fns[m].addr <= addr) lo = m + 1; else hi = m; }
+    for (unsigned i = lo; i-- > 0 && addr - fns[i].addr < 0x4000;) {
+        if (fns[i].ov < 0 || overlay_present(fns[i].ov, fns[i].addr)) return &fns[i];
+    }
+    return NULL;
+}
+
 static uint64_t indirect_fail;
+/* BISR 0.3.0: every distinct missing target once (was: only the first 10 failures) */
+static struct { uint32_t addr; uint64_t n; } miss[64];
+static unsigned nmiss;
 void rc_call_indirect(CPU *c, uint32_t addr) {
     FnInfo *f = find_fn(addr);
     if (!f) {
-        if (indirect_fail++ < 10) {
-            fprintf(stderr, "  [call] kein Ziel fuer 0x%08x (aus %s)\n", addr, fn_name(ring[(ring_pos - 1) & 63]));
-            fprintf(stderr, "         r0=%08x r1=%08x r2=%08x r3=%08x sp=%08x lr=%08x\n",
+        indirect_fail++;
+        unsigned k = 0;
+        while (k < nmiss && miss[k].addr != addr) k++;
+        if (k < nmiss) miss[k].n++;
+        else if (nmiss < 64) {
+            miss[nmiss].addr = addr; miss[nmiss++].n = 1;
+            FnInfo *in = fn_containing(addr);
+            fprintf(stderr, "  [call] kein Ziel fuer 0x%08x (aus %s)", addr, fn_name(ring[(ring_pos - 1) & 63]));
+            if (in) fprintf(stderr, ", liegt in %s+0x%x", in->name, addr - in->addr);
+            fprintf(stderr, "\n         r0=%08x r1=%08x r2=%08x r3=%08x sp=%08x lr=%08x\n",
                     c->r[0], c->r[1], c->r[2], c->r[3], c->r[13], c->r[14]);
         }
         if (addr == 0) stop("Aufruf ueber Nullzeiger");
@@ -1344,6 +1367,8 @@ static void report(void) {
     printf("Fall-throughs:      %llu\n", (unsigned long long)fallthroughs);
     printf("Ungemappt:          %u\n", unmapped_count);
     printf("Indirekt ohne Ziel: %llu\n", (unsigned long long)indirect_fail);
+    for (unsigned k = 0; k < nmiss; k++)   /* BISR 0.3.0 */
+        printf("    0x%08x  %llu mal\n", miss[k].addr, (unsigned long long)miss[k].n);
 
     printf("\nLetzte Funktionen (neueste zuletzt):\n");
     for (unsigned i = 0; i < 24; i++) {
@@ -1578,8 +1603,20 @@ static int take_options(int argc, char **argv) {
     return out;
 }
 
+/* BISR 0.3.0: crash report (bisr_install_crash_handler): where the game was, and its save */
+static void crash_report(const char *what) {
+    (void)what;
+    fprintf(stderr, "BISR CRASH: last functions (newest last):");
+    for (int i = 16; i >= 1; i--) fprintf(stderr, "%s%s", i % 4 == 0 ? "\n   " : " ", fn_name(ring[(ring_pos - i) & 63]));
+    fprintf(stderr, "\nBISR CRASH: frame %llu; writing the save if the game changed it\n", (unsigned long long)frames);
+    fflush(stderr);
+    arm7_flush_save();   /* atomic and read back: a crash never leaves a half-written file */
+    fflush(stderr);
+}
+
 int main(int argc, char **argv) {
     bisr_utf8_args(&argc, &argv);   /* BISR: Windows paths outside the ANSI code page */
+    bisr_install_crash_handler(crash_report);   /* BISR 0.3.0 */
     restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;

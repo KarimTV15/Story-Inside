@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### Added / fixed (develop) - 0.3.0-preview (in progress; untested in game)
+
+From the owner's first `game.log` of the USA build (0.2.9, about 18,800 frames, real ROM):
+- `port/recomp/recomp.py` (BISR): **C++ virtual methods were never called.** dsd merges a
+  function into the one before it when nothing points at it with a relocation; vtable slots
+  that point at such a function get no relocation either. The game's object update loop
+  (`clYanaCtrlSys`, 0x02020608) then called e.g. 0x020d13c8 (slot +8 of the ov004 vtable
+  0x0210fbf0, inside `func_ov004_020d13b8`) and the runtime found no function there: the
+  log counted 1392 such calls, each one skipped. Affects the European configuration in the
+  same way (the module is identical). Code after an unconditional return or branch that no
+  branch of the function reaches is now an entry of its own and a target of indirect calls;
+  entries reached by branches from other functions are indirect-call targets as well.
+- `recomp.py` (BISR): `add pc, ip, r3, lsl #2` (a branch table through a register) was left
+  untranslated and skipped: 1908 times in the log. Now a computed jump (switch over the
+  function, otherwise an indirect jump).
+- `boot_test.c` (BISR): every distinct missing call target is logged once with the function it
+  lies in, and a summary at exit; unmapped memory accesses name the function.
+- Crash report (`bisr_io.c`, BISR): on a crash the game logs "BISR CRASH", the last functions,
+  writes the save if the game changed it, and on Windows writes a minidump next to
+  `game.log` (`BISR_CRASH_DIR`, set by BISR.exe). BISR.exe explains a crash exit code.
+- Tests: `test_recomp_entries.py` (synthetic assembly through the real recompiler, generated
+  C compiled), `test_crash.c` (synthetic crash in a child process; minidump on Windows).
+- Whether this fixes saving, the null-pointer accesses (27556 in the log) or the sprite
+  problems is **not known** until the game is rebuilt and played.
+
 ### Added / fixed (develop) - 0.2.9-preview "saving, sprites, sound" (untested in game)
 
 Saving (owner's report with the real ROM: "saving does not work"):
