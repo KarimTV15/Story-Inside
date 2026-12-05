@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main, develop, "feature/**", "claude/**"]
+    tags: ["v*"]   # BISR 0.3.0: a release tag builds, tests and attaches the package (release-assets)
   pull_request:
   workflow_dispatch:
 
@@ -288,3 +289,35 @@ jobs:
             dist/launcher-screenshot.png
             dist/screenshots/*.png
           if-no-files-found: ignore
+
+  # BISR 0.3.0: for a tag v*, attach the package of THIS run to the GitHub release of that tag,
+  # only after every other job passed. The zip is the one the smoke test checked; its SHA-256
+  # is compared with the .sha256 file written when it was assembled. The release itself
+  # (notes, pre-release flag) is created by a maintainer; this job only uploads files to it.
+  release-assets:
+    name: Attach package to the GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [guard, linux, linux-sanitizers, macos, windows-mingw, windows-msvc, windows-package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BISR-Windows-x64
+          path: artifact
+      - name: Check the SHA-256 and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          zip=$(find artifact -name BISR-Windows-x64.zip | head -1)
+          sum=$(find artifact -name BISR-Windows-x64.zip.sha256 | head -1)
+          test -n "$zip" && test -n "$sum"
+          (cd "$(dirname "$zip")" && sha256sum -c "$(basename "$sum")")
+          cp "$zip" BISR-Windows-x64.zip
+          cp "$sum" BISR-Windows-x64.zip.sha256
+          ls -l BISR-Windows-x64.zip
+          cat BISR-Windows-x64.zip.sha256
+          gh release upload "$TAG" BISR-Windows-x64.zip BISR-Windows-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
