@@ -6,6 +6,11 @@ on:
     tags: ["v*"]   # BISR 0.3.0: a release tag builds, tests and attaches the package (release-assets)
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a GitHub pre-release with this tag (e.g. v0.3.0-preview; notes from docs/releases/<tag>.md). Empty: build and test only."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -290,28 +295,32 @@ jobs:
             dist/screenshots/*.png
           if-no-files-found: ignore
 
-  # BISR 0.3.0: for a tag v*, attach the package of THIS run to the GitHub release of that tag,
-  # only after every other job passed. The zip is the one the smoke test checked; its SHA-256
-  # is compared with the .sha256 file written when it was assembled. The release itself
-  # (notes, pre-release flag) is created by a maintainer; this job only uploads files to it.
+  # BISR 0.3.0: publishing a pre-release. Started by a maintainer: "Run workflow" with
+  # release_tag (or pushing a tag v*). Runs only after every other job passed, uses the package
+  # of THIS run (the one the smoke test checked; its SHA-256 is compared with the .sha256 file
+  # written when it was assembled), creates the release as a pre-release with the notes in
+  # docs/releases/<tag>.md (placeholders @SHA256@, @COMMIT@, @RUN@ filled in) if it does not
+  # exist yet, and attaches the zip and its .sha256.
   release-assets:
-    name: Attach package to the GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish the package as a GitHub pre-release
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: [guard, linux, linux-sanitizers, macos, windows-mingw, windows-msvc, windows-package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: BISR-Windows-x64
           path: artifact
-      - name: Check the SHA-256 and upload
+      - name: Check the SHA-256, create the pre-release, upload
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -eu
+          case "$TAG" in v[0-9]*) ;; *) echo "bad tag $TAG"; exit 1;; esac
           zip=$(find artifact -name BISR-Windows-x64.zip | head -1)
           sum=$(find artifact -name BISR-Windows-x64.zip.sha256 | head -1)
           test -n "$zip" && test -n "$sum"
@@ -320,4 +329,16 @@ jobs:
           cp "$sum" BISR-Windows-x64.zip.sha256
           ls -l BISR-Windows-x64.zip
           cat BISR-Windows-x64.zip.sha256
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            notes="docs/releases/$TAG.md"
+            test -f "$notes" || { echo "missing $notes"; exit 1; }
+            sha=$(cut -d' ' -f1 BISR-Windows-x64.zip.sha256)
+            run="[$GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            sed -e "s|@SHA256@|$sha|g" -e "s|@COMMIT@|$GITHUB_SHA|g" -e "s|@RUN@|$run|g" "$notes" > notes.md
+            if grep -q '@[A-Z0-9]*@' notes.md; then echo "unfilled placeholder"; exit 1; fi
+            ver=${TAG#v}
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "BISR $ver (pre-release)" --notes-file notes.md
+          fi
           gh release upload "$TAG" BISR-Windows-x64.zip BISR-Windows-x64.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'
