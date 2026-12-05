@@ -86,7 +86,7 @@ Identification identify(const NdsHeader* header, std::uint64_t file_size, std::s
                 r.reason = std::string("Mario & Luigi: Bowser's Inside Story, ") + std::string(p.region) + " (" +
                            std::string(p.game_code) + "), verified by SHA-1.";
                 if (!p.tested_in_game)
-                    r.reason += " This release has not been tested in game yet; BUILD GAME also compares every "
+                    r.reason += " This release is not fully tested in game yet (short play test only); BUILD GAME also compares every "
                                 "code module with BISR's configuration.";
             }
             return r;

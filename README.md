@@ -3,29 +3,28 @@
 [![build](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml/badge.svg?branch=develop)](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
 [![license: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 ![platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-informational)
-![status: preview](https://img.shields.io/badge/status-preview%200.2.9-orange)
+![status: preview](https://img.shields.io/badge/status-preview%200.3.0-orange)
 
 **BISR is an independent Windows-focused static recompilation project for the Nintendo DS
-game *Mario & Luigi: Bowser's Inside Story*.** It turns **your own** European copy of the
-game into a native Windows program: BISR.exe reads your ROM, translates the game's ARM code
+game *Mario & Luigi: Bowser's Inside Story*.** It turns **your own** European or USA copy of
+the game into a native Windows program: BISR.exe reads your ROM, translates the game's ARM code
 to C, compiles it on your PC and runs it with a PC runtime (SDL 3) in place of the DS
 hardware. No ROMs or copyrighted game assets are included.
 
 | You need | |
 |---|---|
 | A PC | Windows 10 or 11, 64-bit; internet once (the compiler is downloaded on the first build) |
-| The game | your own dump of the **European** cartridge (`CLJP`, revision 0, 128 MiB) as an `.nds` file |
-| BISR | `BISR-Windows-x64.zip` ([how to get it](#3-installation)) |
+| The game | your own dump of the **European** (`CLJP`, revision 0) or **USA** (`CLJE`) cartridge as an `.nds` file |
+| BISR | `BISR-Windows-x64.zip` from the **[latest release](https://github.com/KarimTV15/Story-Inside/releases)** (pre-release) |
 
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Preview, 0.2.9.** Not playable from start to finish; no official release yet. The
-> European revision 0 is the supported release; the USA release can be built since 0.2.8 but
-> is untested in game. Features marked "untested in game" were checked with synthetic tests
-> only. 0.2.9 works on the owner's report "saving does not work, sprites glitch, sound not
-> accurate"; none of its changes has been checked with the game yet. Back up your save.
-> Existing builds must be rebuilt once (BISR.exe asks).
+> **Pre-release 0.3.0-preview.** Not playable from start to finish. The game boots and the
+> field can be played (short tests by the owner, Europe and USA). **Saving is not confirmed
+> to work**, and 0.3.0's fixes (calls the recompiled game used to skip) have not been played
+> yet. Features marked "untested in game" were checked with synthetic tests only. Back up
+> your save. Existing builds are rebuilt once (BISR.exe asks).
 >
 > BISR is an independent, unofficial software project. It is not affiliated with, endorsed
 > by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks
@@ -81,12 +80,13 @@ What the automated tests cover (and what they cannot): [docs/TESTING.md](docs/TE
 
 ## 3. Installation
 
-1. **Download** `BISR-Windows-x64.zip`. There is no GitHub release yet; the zip is the
-   artifact `BISR-Windows-x64` of a successful
+1. **Download** `BISR-Windows-x64.zip` from the
+   [Releases page](https://github.com/KarimTV15/Story-Inside/releases) (marked
+   *Pre-release*: not fully tested in game). The release notes give its SHA-256: compare it
+   with `certutil -hashfile BISR-Windows-x64.zip SHA256`. Newer development builds are the
+   artifact `BISR-Windows-x64` of each
    [build run on `develop`](https://github.com/KarimTV15/Story-Inside/actions/workflows/build.yml?query=branch%3Adevelop)
-   (downloading artifacts needs a GitHub login; they expire after 90 days). The artifact
-   also contains `BISR-Windows-x64.zip.sha256`: compare it with
-   `certutil -hashfile BISR-Windows-x64.zip SHA256`.
+   (needs a GitHub login).
 2. **Extract** the whole zip into a folder you can write to, e.g. `C:\Games\BISR` (not
    `Program Files`). Keep the folders next to BISR.exe.
 3. **Start** `BISR.exe`. Windows SmartScreen may warn because the program is not signed:
@@ -103,11 +103,16 @@ What the automated tests cover (and what they cannot): [docs/TESTING.md](docs/TE
 
 ## 4. ROM selection
 
-| | |
-|---|---|
-| Region / game code / revision | Europe / `CLJP` / 0 |
-| Size | 134217728 bytes |
-| SHA-1 | `5F35BFBF79A0947740795DD770D99E8EEA3AC85E` |
+| Release | Game code | Status in BISR | Reference dump |
+|---|---|---|---|
+| Europe (also sold in Australia) | `CLJP`, revision 0 | **Supported**; short play tests by the owner (0.2.2) | 134217728 bytes, SHA-1 `5F35BFBF79A0947740795DD770D99E8EEA3AC85E` |
+| USA | `CLJE` | **Supported, not fully tested in game**; booted and played ~5 minutes by the owner (0.2.9) | SHA-1 `099B07D55C43601C4866D475032AB9431356CC5D` (from the CC0 USA decompilation project) |
+| Japan | `CLJJ` | Recognised, **not supported** (no recompiler configuration exists) | – |
+| Korea | `CLJK` | Recognised, **not supported** (no recompiler configuration exists) | – |
+
+Other dumps of the European and USA cartridges (different SHA-1, e.g. a decrypted or
+encrypted secure area) are accepted: the build compares every code module with BISR's
+configuration and stops if one differs.
 
 BISR.exe shows one of these results:
 
@@ -318,7 +323,8 @@ respective owners.
 
 ## 16. Known limitations
 
-* Only the European revision 0 is supported; the USA release builds but is untested in game.
+* Europe and USA are supported (short play tests only); Japan and Korea are not.
+* Saving in the game is not confirmed to work (see [CHANGELOG.md](CHANGELOG.md)).
 * The game has not been played through; crashes and missing features are likely.
 * Everything added after 0.2.2 is untested in game (see [Status](#1-status)).
 * Sound: the mixer level follows the hardware description since 0.2.9, but neither it nor

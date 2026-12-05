@@ -1010,7 +1010,7 @@ std::string rom_details() {
     s += std::string("Compatibility: ") + rom::to_string(r.id.status) + "\r\n";
     s += "               " + r.id.reason + "\r\n";
     if (r.id.profile && r.id.profile->playable && !r.id.profile->tested_in_game)
-        s += "               UNTESTED IN GAME: nobody has built and played this release with BISR yet.\r\n";
+        s += "               NOT FULLY TESTED IN GAME: only a short play test of this release so far.\r\n";
     if (r.needs_arm7_bios())
         s += "               The secure area is encrypted: BUILD GAME asks for your own ARM7 BIOS dump.\r\n";
     if (rom_buildable(g.rom.get()))

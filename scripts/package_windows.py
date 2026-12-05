@@ -21,8 +21,9 @@ FORBIDDEN = re.compile(r"\.(nds|srl|dsi|sav|dsv)$|(^|/)(extract|build|orig|saves
 README = """BISR {version} - Mario & Luigi: Bowser's Inside Story Recompiled (Windows x64)
 ================================================================================
 
-PREVIEW BUILD. The game is not complete: battles, many story scenes and other parts are
-untested or do not work yet. Back up your save file regularly (Save folder button).
+PREVIEW BUILD. The game is not complete and has only had short play tests: battles, many
+story scenes and saving are not confirmed to work. Back up your save file regularly (Save
+folder button).
 
 How to use
 ----------
@@ -30,9 +31,13 @@ How to use
    C:\\Games\\BISR. Keep all folders next to BISR.exe.
 2. Double-click BISR.exe.
 3. Click SELECT ROM and choose your own dump of the game (.nds), or drop it on the window.
-   Supported: Europe, game code CLJP, revision 0, 134,217,728 bytes,
-              SHA-1 5F35BFBF79A0947740795DD770D99E8EEA3AC85E.
-   The USA version (CLJE) is recognised but cannot be built yet.
+   Europe (CLJP, revision 0, 134,217,728 bytes,
+           SHA-1 5F35BFBF79A0947740795DD770D99E8EEA3AC85E): supported.
+   USA    (CLJE, SHA-1 099B07D55C43601C4866D475032AB9431356CC5D): supported, short play
+           test only.
+   Other dumps of these two releases (different SHA-1, e.g. decrypted secure area) are
+   checked module by module while building. Japan and Korea are recognised but cannot be
+   built (no configuration for them exists yet). Patched or translated ROMs are refused.
 4. Click BUILD GAME. BISR translates the game's code from your ROM to C and compiles it.
    The first time, BISR asks to download the C compiler (w64devkit {w64ver}, about 69 MB)
    from its official GitHub release; it checks the file's SHA-256 before using it. This
@@ -43,14 +48,19 @@ Your ROM stays where it is and is only read. Everything BISR makes (the built ga
 logs, settings) goes to %LOCALAPPDATA%\\BISR. To keep it next to BISR.exe instead, create an
 empty file named portable.txt in this folder.
 
-This package contains no game data and no game code. Build tools included unchanged (see
+This package contains no game data and no game code. It does contain BISR's configuration
+for the European and USA releases (config folder: function names, addresses, relocations,
+module hashes; no code or assets), which the build needs. Their legal status has not been
+reviewed by a lawyer; see licenses\\LEGAL.md. Build tools included unchanged (see
 tools\\manifest.txt for versions, sources and SHA-256 of every file): dsd, Ninja, SDL 3,
 Python. Their licenses are in the licenses folder; BISR itself is GPL-3.0-only
 (licenses\\BISR-LICENSE.txt) and based on bis-recomp by DenisTRW. The compiler
 (w64devkit: GCC, binutils, Mingw-w64) is not included; BISR.exe downloads it, see step 4.
 
 Problems? Click Log, then "Open logs folder", and attach build-*.log or game.log to your
-report. The logs contain file paths and hashes but no game data.
+report. The logs contain file paths and hashes but no game data. If the game crashes it
+also writes bisr-crash-*.dmp there; that file contains the game's memory, so share it only
+if you want to.
 
 BISR is an independent, unofficial software project. It is not affiliated with, endorsed
 by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks and

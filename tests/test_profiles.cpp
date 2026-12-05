@@ -59,7 +59,7 @@ TEST_CASE("profiles: USA reference dump is SUPPORTED, playable but untested in g
     CHECK(id.profile->id == "usa");
     CHECK(id.profile->playable);
     CHECK(!id.profile->tested_in_game);
-    CHECK(id.reason.find("not been tested in game") != std::string::npos);
+    CHECK(id.reason.find("not fully tested in game") != std::string::npos);
     CHECK(id.region == "USA");
 }
 

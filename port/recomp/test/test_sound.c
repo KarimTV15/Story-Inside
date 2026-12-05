@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "platform.h"
 #include "sound.h"
 
@@ -538,6 +539,58 @@ static void test_slow_attack(void) {
     free(s); stop_player0();
 }
 
+
+/* BISR 0.3.0: 30 minutes (108000 DS frames) of a looping sequence with vibrato plus six
+ * direct PSG channels at the same time (heavy load): the sample count matches the DS clock
+ * exactly (no drift), nothing clips, the output never stops, and everything is silent after
+ * stopping. Also reports the mixing cost per DS frame on this machine. */
+static void test_30_minutes_heavy(void) {
+    const uint8_t seq[] = { 0xca, 60, 0xcb, 30, 60, 100, 0x30, 64, 100, 0x30, 0x94, 0, 0, 0 };
+    memset(&mem[SEQ - 0x02000000u], 0xff, 256);
+    memcpy(&mem[SEQ - 0x02000000u], seq, sizeof seq);
+    wait_for_silence();
+    int16_t tmp[4096 * 2];
+    while (sound_take_samples(tmp, 4096) > 0) {}
+    sound_take_clip_count();
+    w32(CMDL + 0, 0); w32(CMDL + 4, 0); w32(CMDL + 8, 0); w32(CMDL + 12, SEQ); w32(CMDL + 16, 0); w32(CMDL + 20, BANK);
+    sound_command_list(CMDL);
+    for (int c = 8; c <= 13; c++) psg_direct(c, 20, 16 + 16 * (c - 8), 1);
+    const int frames = 108000;
+    long long got = 0;
+    int k, silent_frames = 0, longest_silence = 0;
+    clock_t t0 = clock();
+    for (int f = 0; f < frames; f++) {
+        sound_vblank();
+        int loud = 0;
+        while ((k = sound_take_samples(tmp, 4096)) > 0) {
+            got += k;
+            for (int i = 0; i < k * 2 && !loud; i++) loud = abs(tmp[i]) > 100;
+        }
+        silent_frames = loud ? 0 : silent_frames + 1;
+        if (silent_frames > longest_silence) longest_silence = silent_frames;
+    }
+    double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
+    double expect = (double)frames * 560190.0 * 32728.0 / 33513982.0;
+    uint32_t clips = sound_take_clip_count();
+    printf("  30 min heavy load: %lld samples (expected %.1f), %u clipped, longest silence %d frames, "
+           "%.1f us mixing per DS frame\n", got, expect, (unsigned)clips, longest_silence, 1e6 * secs / frames);
+    CHECK(fabs((double)got - expect) <= 2.0);
+    CHECK(clips == 0);
+    CHECK(longest_silence == 0);
+    for (int c = 8; c <= 13; c++) psg_direct(c, 0, 0, 0);
+    stop_player0();
+    sound_vblank();
+    while ((k = sound_take_samples(tmp, 4096)) > 0) {}
+    wait_for_silence();
+    int maxabs = 0;
+    for (int f = 0; f < 10; f++) {
+        sound_vblank();
+        while ((k = sound_take_samples(tmp, 4096)) > 0)
+            for (int i = 0; i < k * 2; i++) if (abs(tmp[i]) > maxabs) maxabs = abs(tmp[i]);
+    }
+    CHECK(maxabs == 0);
+}
+
 static void test_lowest_velocity(void) {
     wait_for_silence();
     const uint8_t quiet[] = { 60, 1, 0x81, 0x40, 0xff }, mute[] = { 60, 0, 0x81, 0x40, 0xff };
@@ -622,7 +675,8 @@ int main(void) {
     test_lowest_velocity();
     test_pitch_bend_rounding();
     test_queue();
+    test_30_minutes_heavy();   /* last: shifts the driver's timing phase */
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
-    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, lowest velocity, pitch bend rounding, queue, DS level/pan/clipping, slow attack");
+    puts("OK - sound driver (synthetic sequences): pitch, vibrato, tremolo, pan LFO, portamento, sweep, master volume, tie, 10-min run, stop, release after track reuse, lowest velocity, pitch bend rounding, queue, DS level/pan/clipping, slow attack, 30 min heavy load");
     return 0;
 }

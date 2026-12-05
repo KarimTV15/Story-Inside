@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <signal.h>
 #include <unistd.h>
 #endif
 
@@ -17,8 +18,12 @@ static void report(const char *what) { fprintf(stderr, "REPORT CALLED: %s\n", wh
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--crash") == 0) {
         bisr_install_crash_handler(report);
+#ifdef _WIN32
         volatile int *p = (volatile int *)(size_t)(argc - 2);   /* 0, opaque to the compiler */
-        *p = 1;
+        *p = 1;   /* a real access violation */
+#else
+        raise(SIGSEGV);   /* the sanitizer build would stop a null write before it crashes */
+#endif
         return 0;
     }
     char dir[512], cmd[1200], out[512];

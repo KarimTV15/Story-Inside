@@ -85,13 +85,31 @@ effort. What downloading does *not* change, and what still applies:
 * The CI artifacts of versions up to 0.2.5 contained w64devkit without hosted source. They
   expire on GitHub; they were never published as a release.
 
+## The GitHub pre-release (0.3.0-preview)
+
+0.3.0-preview is the first version published as a GitHub release (marked *pre-release*). It
+contains the same files as the CI packages before it. The owner decided to include the
+game-specific configuration (`config/eur`, `config/usa`) **openly disclosed**, because:
+
+* the build cannot work without it;
+* the same files are already public in this repository and in upstream bis-recomp;
+* they contain no Nintendo code bytes and no assets: names (written by the community
+  decompilation projects, which publish them under CC0-1.0, and by upstream under
+  GPL-3.0), addresses, sizes, relocations and module hashes.
+
+This is **not** a statement that the files are legally cleared: whether metadata that
+describes a game's binary is protected in a given country has not been reviewed by a lawyer
+(see the table below). Rights holders with concerns can open an issue on the repository.
+The release contains no ROM, no extracted file, no translated game code, no BIOS/firmware
+and no save file; `scripts/package_windows.py` refuses such files, and CI checks every commit.
+
 ## Open questions (no legal review has been done)
 
-| Question | Status in 0.2.6 |
+| Question | Status (0.2.6, updated 0.3.0) |
 |---|---|
 | GPLv3 §6 for the bundled GCC/binutils | **Resolved by design**: no longer bundled (see above). Not reviewed by a lawyer |
 | Licence texts for every bundled program | Checked against the pinned downloads; OpenSSL licence added. Verified by the project, not reviewed |
-| Is the game-specific metadata in `port/config/eur` (derived by analysing the game) free to distribute? | **Unresolved.** Distributed, like upstream does; needed for the build. See CODE_PROVENANCE.md |
+| Is the game-specific metadata in `port/config/eur` (derived by analysing the game) free to distribute? | **Unresolved.** Distributed, like upstream does, also in the 0.3.0-preview GitHub release (disclosed in its notes); needed for the build. See CODE_PROVENANCE.md |
 | Same for `port/config/usa` (0.2.8; generated from `config/eur` and a CC0-1.0 USA decompilation configuration) | **Unresolved**, same question. Its sources and merge rules are recorded in CODE_PROVENANCE.md |
 | Provenance of the envelope tables in upstream `sound.c` | Values verified identical to the open-source FeOS Sound System (fincs) / SSEQPlayer; where those took them from is undocumented. See CODE_PROVENANCE.md |
 | Other upstream-derived material (`hle.txt`, structure offsets, `port/docs/launcher.png`) | Reviewed in CODE_PROVENANCE.md; facts/addresses and an upstream screenshot without game artwork |

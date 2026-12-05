@@ -391,7 +391,7 @@ TEST_CASE("home: USA is buildable but always marked untested in game; Japan is n
     CHECK(has_chip(s, "ROM recognised: USA", ChipTone::Good));
     CHECK(has_chip(s, "Untested in game", ChipTone::Warn));
     CHECK(s.can_build);
-    CHECK(s.next_step.find("has not been played") != std::string::npos);
+    CHECK(s.next_step.find("not fully tested in game") != std::string::npos);
     auto usa_alt = report("CLJE", "1111111111111111111111111111111111111111");
     in.rom = &usa_alt;
     s = home_state(in);

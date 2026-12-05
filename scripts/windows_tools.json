@@ -61,7 +61,10 @@
       "extract": {
         "SDL3-3.4.20/x86_64-w64-mingw32/": "tools/SDL3-3.4.20/x86_64-w64-mingw32/",
         "SDL3-3.4.20/LICENSE.txt": "tools/SDL3-3.4.20/LICENSE.txt"
-      }
+      },
+      "skip": ["SDL3-3.4.20/x86_64-w64-mingw32/lib/cmake/", "SDL3-3.4.20/x86_64-w64-mingw32/lib/pkgconfig/",
+               "SDL3-3.4.20/x86_64-w64-mingw32/lib/libSDL3_test.a", "SDL3-3.4.20/x86_64-w64-mingw32/include/SDL3/SDL_test",
+               "SDL3-3.4.20/x86_64-w64-mingw32/share/"]
     },
     {
       "name": "Python (Python Software Foundation NuGet package)",

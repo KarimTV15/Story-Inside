@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-### Added / fixed (develop) - 0.3.0-preview (in progress; untested in game)
+### 0.3.0-preview "first GitHub pre-release" (fixes untested in game)
 
 From the owner's first `game.log` of the USA build (0.2.9, about 18,800 frames, real ROM):
 - `port/recomp/recomp.py` (BISR): **C++ virtual methods were never called.** dsd merges a
@@ -26,6 +26,16 @@ From the owner's first `game.log` of the USA build (0.2.9, about 18,800 frames, 
   C compiled), `test_crash.c` (synthetic crash in a child process; minidump on Windows).
 - Whether this fixes saving, the null-pointer accesses (27556 in the log) or the sprite
   problems is **not known** until the game is rebuilt and played.
+- Sound: 30-minute synthetic session under heavy load (looping sequence with vibrato plus six
+  channels): exact sample count (no drift), no clipping, no dropout; mixing cost printed.
+- Release: first GitHub release (pre-release) with the Windows zip and its SHA-256. The zip's
+  README.txt lists the supported releases (Europe, USA) and says that the configuration
+  files are included and why (`docs/LEGAL.md`). SDL's test library, CMake and pkg-config
+  files are no longer bundled (not needed to build the game).
+- BISR.exe: the USA release is described as "not fully tested in game (short play test)"
+  instead of "nobody has played it" (the owner ran it with 0.2.9).
+- Version 0.3.0-preview; build format 10 (existing builds are rebuilt once, so they get the
+  recompiler fixes above).
 
 ### Added / fixed (develop) - 0.2.9-preview "saving, sprites, sound" (untested in game)
 

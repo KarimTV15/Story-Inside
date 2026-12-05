@@ -16,7 +16,7 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.2.9-preview";
+inline constexpr std::string_view kVersion = "0.3.0-preview";
 // bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
 // 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4);
 // 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
@@ -24,7 +24,8 @@ inline constexpr std::string_view kVersion = "0.2.9-preview";
 // 7 = sound driver memory-safety and accuracy fixes, saves written sooner, frontend fixes (0.2.7);
 // 8 = one build per release (profile eur/usa, extract/<release>) (0.2.8).
 // 9 = checked saves and save notices, 2D frame timing and renderer, DS mixer level (0.2.9).
-inline constexpr int kBuildFormat = 9;   // must equal setup_game.py BUILD_FORMAT
+// 10 = indirect calls into functions dsd merged, computed jumps via a register, crash report (0.3.0).
+inline constexpr int kBuildFormat = 10;   // must equal setup_game.py BUILD_FORMAT
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).

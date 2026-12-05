@@ -261,8 +261,9 @@ HomeState home_state(const HomeInput& in) {
     }
     if (in.game_running) chip("Game running", ChipTone::Info);
     if (!p->tested_in_game && !in.building) {
-        s.next_step += " The " + std::string(p->region) + " release has not been played with BISR yet: please "
-                       "report what works and what does not.";
+        // BISR 0.3.0: the owner ran the USA build for ~5 minutes (0.2.9); still far from tested
+        s.next_step += " The " + std::string(p->region) + " release has only had a short play test with BISR "
+                       "(not fully tested in game): please report what works and what does not.";
     }
     return s;
 }
