@@ -72,12 +72,21 @@ func_ov004_020d1540: ; 0x020d1540
     mov r0, #2
     bx lr
     arm_func_end func_ov004_020d1540
+
+    arm_func_start func_ov004_020d1580
+func_ov004_020d1580: ; 0x020d1580
+    cmp r0, #0
+    bmi #-0x1b4
+    beq #0x100
+    bx lr
+    arm_func_end func_ov004_020d1580
 """
 
 SYMS = """\
 func_ov004_020d13b8 kind:function(arm,size=0x28) addr:0x020d13b8
 func_ov004_020d1500 kind:function(arm,size=0x38) addr:0x020d1500
 func_ov004_020d1540 kind:function(arm,size=0x2c) addr:0x020d1540
+func_ov004_020d1580 kind:function(arm,size=0x10) addr:0x020d1580
 """
 
 
@@ -135,6 +144,17 @@ class HiddenEntries(unittest.TestCase):
         self.assertNotIn("RC_TODO", body)
         self.assertIn("uint32_t tgt = ((c->r[12] + (c->r[3] << 2)) & ~3u);", body)
         self.assertIn("case 0x020d1550u: goto I_020d1550;", body)
+
+    def test_raw_offset_branches(self):
+        # BISR 0.3.1: "bmi #0x954" was an untranslated TODO in the owner's EU log
+        code = (self.out / "ov004.c").read_text()
+        body = code.split("func_ov004_020d1580 @")[1]
+        self.assertNotIn("RC_TODO", body)
+        # into the middle of another function: its entry 0x020d13d0
+        self.assertIn("rc_func_ov004_020d13b8__at(c, 0x020d13d0u); return;", body)
+        self.assertIn("case 0x020d13d0u: goto I_020d13d0;", code)
+        # to no known code: through the runtime table, which logs it
+        self.assertIn("rc_call_indirect(c, 0x020d1688u); return;", body)
 
     def test_count_reported(self):
         self.assertIn("Versteckte Einstiege (BISR 0.3.0, ueber Zeiger erreichbar): 2", self.log)

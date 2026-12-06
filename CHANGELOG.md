@@ -17,6 +17,10 @@ From the owner's first `game.log` of the USA build (0.2.9, about 18,800 frames, 
 - `recomp.py` (BISR): `add pc, ip, r3, lsl #2` (a branch table through a register) was left
   untranslated and skipped: 1908 times in the log. Now a computed jump (switch over the
   function, otherwise an indirect jump).
+- `recomp.py` (BISR): conditional branches written by dsd as a raw offset that leave the
+  function (`bmi #0x954`, 78 times skipped in the owner's EU game.log) were left untranslated.
+  They now jump to the entry inside the function there, or go through the runtime's table of
+  call targets (logged once if nothing is there) instead of being skipped. Build format 11.
 - `boot_test.c` (BISR): every distinct missing call target is logged once with the function it
   lies in, and a summary at exit; unmapped memory accesses name the function.
 - Crash report (`bisr_io.c`, BISR): on a crash the game logs "BISR CRASH", the last functions,

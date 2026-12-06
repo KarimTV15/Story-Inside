@@ -121,6 +121,14 @@ accepted only after every code module matched during the build; see
   controller; find what breaks in battles, saving and progression.
 - Battles: not verified upstream or here. No static evidence of a specific
   blocker yet; needs the play test or headless runs with a ROM.
+- Real-ROM evidence (0.3.0, second log): the owner's EU `game.log` from a game built before
+  0.3.0 (its messages lack 0.3.0's "(in function)" detail), 31252 frames: the game read the
+  save 34 times and sent no write command, then stopped with "Aufruf ueber Nullzeiger" (call
+  through a null pointer) in `func_ov006_02123704`, right after skipped calls to 0x020d1498 /
+  0x020d1488 (inside `func_ov004_020d1468`, the same merged-function pattern as 0x020d13c8).
+  4221 calls without a target, 960 skipped computed jumps, and 78 skipped `bmi #0x954`
+  (raw-offset branch out of the function: translated since build format 11, unit-tested).
+  The 0.3.0 fixes have still not been run in game.
 - Real-ROM evidence (0.3.0): the owner's USA `game.log` (0.2.9, 18769 frames, window closed
   normally): the save file was loaded (8192 bytes), the game identified its EEPROM and read it
   17 times, and sent **no write command** in that session. The same log showed 1392 indirect

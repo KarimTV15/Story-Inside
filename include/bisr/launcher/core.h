@@ -25,7 +25,7 @@ inline constexpr std::string_view kVersion = "0.3.0-preview";
 // 8 = one build per release (profile eur/usa, extract/<release>) (0.2.8).
 // 9 = checked saves and save notices, 2D frame timing and renderer, DS mixer level (0.2.9).
 // 10 = indirect calls into functions dsd merged, computed jumps via a register, crash report (0.3.0).
-inline constexpr int kBuildFormat = 10;   // must equal setup_game.py BUILD_FORMAT
+inline constexpr int kBuildFormat = 11;   // must equal setup_game.py BUILD_FORMAT
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).

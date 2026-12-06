@@ -260,9 +260,15 @@ def find_extra_entries(funcs, syms):
             if base not in ("b", "bl"):
                 continue
             m = re.fullmatch(r"\.L_([0-9a-fA-F]{8})", insn.ops.strip())
-            if not m:
+            if m:
+                a = int(m.group(1), 16)
+            elif insn.ops.strip().startswith("#"):
+                # BISR 0.3.1: raw offsets too ("bmi #0x954" = this address + 0x954), seen
+                # 78 times as an untranslated TODO in the owner's EU game.log
+                o = insn.ops.strip()
+                a = (insn.addr + (-int(o[2:], 0) if o.startswith("#-") else int(o[1:], 0))) & 0xFFFFFFFF
+            else:
                 continue
-            a = int(m.group(1), 16)
             if f.addr <= a < f.end or (mod, a) in FUNC_AT:
                 continue
             for g in by_mod[mod]:
@@ -459,7 +465,17 @@ class Translator:
                 return f"goto I_{a:08x};"
             name = FUNC_AT.get((self.module, a))
             if name is None:
-                raise Unsupported(f"Sprungziel {tgt}")
+                owner = EXTRA_ENTRY.get((self.module, a))
+                if owner is not None:
+                    # BISR 0.3.1: raw target in the middle of another function
+                    code = f"{cname(owner)}__at(c, 0x{a:08x}u);"
+                else:
+                    # BISR 0.3.1: unknown target: go through the runtime's table (it logs
+                    # the address once if nothing is there) instead of skipping the branch
+                    code = f"rc_call_indirect(c, 0x{a:08x}u);"
+                if tail:
+                    return code + " return;"
+                return f"c->r[14] = 0x{insn.addr + 4:08x}u; " + code
             tgt = name
         if tgt in self.syms and self.syms[tgt][2] == "function":
             a, tmod = self.syms[tgt][0], self.syms[tgt][1]
