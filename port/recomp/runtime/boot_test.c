@@ -38,6 +38,7 @@
 #include "restart.h"
 #include "text_speed.h"
 #include "save_trace.h"   /* BISR 0.2.10 */
+#include "game_guards.h"  /* BISR 0.3.1 */
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -231,7 +232,19 @@ static void dma_run(int ch) {
         return;
     }
     if (timing == 1 || timing == 5) return;   /* VBlank: in vblank(), Karte: dma_card() */
-    HLE(FEHLT, "DMA mit Start bei HBlank/Hauptbildschirm/Hauptspeicher-Anzeige");
+    /* BISR 0.3.1: HBlank (2) and start of display (3) run per line in dma_line() */
+    if (timing == 2 || timing == 3) return;
+    {   /* 4 = main memory display FIFO, 6 = GBA slot: not emulated; say so once per CNT */
+        static uint32_t shown[8]; static int nshown;
+        int seen = 0;
+        for (int i = 0; i < nshown; i++) if (shown[i] == cnt) seen = 1;
+        if (!seen && nshown < 8) {
+            shown[nshown++] = cnt;
+            fprintf(stderr, "  [dma] channel %d start mode %u is not emulated (CNT %08x, SRC %08x, DST %08x)\n", ch, timing,
+                    cnt, io32(0xb0 + (uint32_t)ch * 12), io32(0xb4 + (uint32_t)ch * 12));
+        }
+    }
+    HLE(FEHLT, "DMA mit Start bei Hauptspeicher-Anzeige/GBA-Slot");
 }
 
 /* Interne Adresszähler je Kanal (ORIGINAL nach GBATEK) */
@@ -266,8 +279,36 @@ static void dma_copy(int ch) {
         HLE(ORIGINAL, "DMA-Ende-Interrupt");
         irq_pending_extra |= 1u << (8 + ch);
     }
-    /* Repeat (Bit 25) bei VBlank-DMA: bleibt aktiv, startet beim nächsten VBlank erneut */
-    if (!(((cnt >> 27) & 7) == 1 && ((cnt >> 25) & 1))) set_io32(base + 8, cnt & ~0x80000000u);
+    /* Repeat (Bit 25) bei VBlank-DMA: bleibt aktiv, startet beim nächsten VBlank erneut.
+     * BISR 0.3.1: likewise HBlank (2) and start of display (3), see dma_line() */
+    uint32_t t = (cnt >> 27) & 7;
+    if (!((t == 1 || t == 2 || t == 3) && ((cnt >> 25) & 1))) set_io32(base + 8, cnt & ~0x80000000u);
+}
+
+/* BISR 0.3.1: line-timed ARM9 DMA, after melonDS src/GPU.cpp (StartHBlank: CheckDMAs(0, 0x02)
+ * on lines 0-191; StartScanline: CheckDMAs(0, 0x03) on lines 2-193, StopDMAs(0, 0x03) on line
+ * 194) and GBATEK "DS DMA Transfers". Before, both modes were never run: their enable bit
+ * stayed set for good, so code that waits for the channel to finish (or for its end
+ * interrupt) never saw it, and HBlank tables were never consumed. SIMULIERT: the 2D
+ * renderer draws the whole frame at once, so per-line register changes are not visible
+ * per line; the transfers, the end interrupt and the enable bit now behave like hardware.
+ * Called from line_event() with the new line number. */
+static int dma_in_line;
+static void dma_line(int line) {
+    if (dma_in_line) return;
+    dma_in_line = 1;
+    platform_inhibit_irq++;   /* never deliver an interrupt from inside a game memory access */
+    for (int ch = 0; ch < 4; ch++) {
+        uint32_t base = 0xb0 + (uint32_t)ch * 12;
+        uint32_t cnt = io32(base + 8);
+        if (!(cnt & 0x80000000u)) continue;
+        uint32_t t = (cnt >> 27) & 7;
+        if (t == 2 && line < 192) { HLE(SIMULIERT, "DMA bei HBlank (zeilenweise)"); dma_copy(ch); }
+        else if (t == 3 && line >= 2 && line < 194) { HLE(SIMULIERT, "DMA bei Bildanfang (zeilenweise)"); dma_copy(ch); }
+        else if (t == 3 && line == 194) set_io32(base + 8, cnt & ~0x80000000u);
+    }
+    platform_inhibit_irq--;
+    dma_in_line = 0;
 }
 
 static void dma_vblank(void) {
@@ -516,6 +557,7 @@ static void present_frame(void);
 static void line_event(void) {
     next_line_at += LINE_LEN;
     cur_line = (cur_line + 1) % 263;
+    dma_line(cur_line);   /* BISR 0.3.1 */
 #ifdef PLATFORM_SDL
     if (cur_line == 0 && present_pending) { present_at_line0++; present_frame(); }   /* BISR 0.2.9 */
 #endif
@@ -525,6 +567,9 @@ static void line_event(void) {
     } else io[4] &= ~4;
 }
 static void line_reset_vblank(void) {   /* Frame-Beginn (VBlank) */
+    /* BISR 0.3.1: time jumps to the next line 192 (Halt, wait for VBlank): the lines in
+     * between still get their HBlank / start-of-display DMA */
+    for (int l = (cur_line + 1) % 263;; l = (l + 1) % 263) { dma_line(l); if (l == 192) break; }
     cur_line = 192;
     next_line_at = mem_accesses + LINE_LEN;
     if (vcount_line() == 192) { io[4] |= 4; if (io[4] & 0x20) irq_pending_extra |= 4; } else io[4] &= ~4;
@@ -540,6 +585,7 @@ static int halt_to_vcount(void) {
 #ifdef PLATFORM_SDL
     if (present_pending && cur_line >= 192 && lyc < 192) { present_at_line0++; present_frame(); }   /* BISR 0.2.9: passes line 0 */
 #endif
+    for (int l = (cur_line + 1) % 263;; l = (l + 1) % 263) { dma_line(l); if (l == lyc) break; }   /* BISR 0.3.1 */
     cur_line = lyc;
     next_line_at = mem_accesses + LINE_LEN;
     io[4] |= 4;
@@ -556,6 +602,7 @@ static void prof_sample(void);   /* Stichprobe: wo verbraucht das Spiel seine Zu
         if ((mem_accesses & 0xffff) == 0) prof_sample(); \
         if ((mem_accesses & TICK_MASK) == 0) { tick_pending = 1; ev_stamp++; } \
         if (card_countdown && !--card_countdown) { card_fire(); ev_stamp++; } \
+        if (arm7_card_countdown && !--arm7_card_countdown) { arm7_card_reply_release(); ev_stamp++; } \
     } while (0)
 
 /* Interrupts auch in engen Warteschleifen ohne Funktionsaufruf: Steht etwas an,
@@ -648,11 +695,13 @@ void rc_spin(CPU *c, uint32_t loop, uint32_t n) {
     d = until(d, 0x10000 - (mem_accesses & 0xffff));
     d = until(d, TICK_MASK + 1 - (mem_accesses & TICK_MASK));
     if (card_countdown) d = until(d, card_countdown);
+    if (arm7_card_countdown) d = until(d, arm7_card_countdown);   /* BISR 0.3.1 */
     if (mem_budget != UINT64_MAX) d = until(d, mem_budget >= mem_accesses ? mem_budget - mem_accesses + 1 : 1);
     uint64_t skip = (d - 1) / n * n;
     if (!skip) return;
     mem_accesses += skip;
     if (card_countdown) card_countdown -= (uint32_t)skip;
+    if (arm7_card_countdown) arm7_card_countdown -= (uint32_t)skip;
     spin_at = mem_accesses;
     spin_skipped += skip;
     HLE(SIMULIERT, "Warteschleife: Runden bis zum naechsten Ereignis uebersprungen (bitgleich)");
@@ -906,14 +955,26 @@ static void irq_entry(CPU *c, void *arg) {
  * Leerlauf in OS_SelectThread, der innerhalb einer gesperrten Sektion läuft) */
 static int irq_force;
 
-static void raise_irq(CPU *c, uint32_t bits) {
+/* BISR 0.3.1: interrupts the game has masked in IE stay latched in IF and are delivered as
+ * soon as IE enables them, unless the game acknowledges them in IF first (hardware: the IRQ
+ * line is IME && (IE & IF), re-evaluated on every IE/IF change; melonDS src/NDS.cpp
+ * NDS::UpdateIRQ, GBATEK "DS Interrupts"). Before, a VBlank arriving while the game had
+ * masked it was lost for good. The battle loop masks VBlank around its manual texture
+ * flush (mlbis-decomp ov008 clBtlSys::run, OS_DisableIrqMask(OS_IE_V_BLANK)); losing the
+ * VBlank there skipped clBtlSys::onVBlank for that frame. */
+static uint32_t irq_deferred;      /* subset of irq_pending_extra that is already set in IF */
+static uint64_t irq_deferred_delivered;
+static int raise_irq(CPU *c, uint32_t bits) {
     set_io32(0x214, io32(0x214) | bits);
-    if (in_irq || !(io32(0x208) & 1) || !(io32(0x210) & bits)) return;
-    if ((c->cpsr_ctrl & 0x80) && !irq_force) return;   /* I-Bit: Interrupts gesperrt */
+    uint32_t masked = bits & ~io32(0x210);
+    if (masked) { irq_pending_extra |= masked; irq_deferred |= masked; }
+    if (in_irq || !(io32(0x208) & 1) || !(io32(0x210) & bits)) return 0;
+    if ((c->cpsr_ctrl & 0x80) && !irq_force) return 0;   /* I-Bit: Interrupts gesperrt */
     platform_inhibit_irq++;
     uint32_t handler = rd32(IRQ_HANDLER_PTR);
     if (handler) sched_irq(c, bits, irq_entry, (void *)(uintptr_t)handler);
     platform_inhibit_irq--;
+    return 1;
 }
 
 #define IRQ_IPC_RECV (1u << 18)   /* IPC-Empfangs-FIFO nicht leer */
@@ -921,9 +982,17 @@ static void raise_irq(CPU *c, uint32_t bits) {
 /* Liefert anstehende Interrupts aus, die nicht vom Frame-Takt kommen
  * (bisher: Antworten des ARM7). Rückgabe 1, wenn etwas ausgeliefert wurde. */
 static int deliver_pending(CPU *c) {
+    /* BISR 0.3.1: latched interrupts the game acknowledged in IF while masked are gone */
+    uint32_t acked = irq_deferred & ~io32(0x214);
+    irq_pending_extra &= ~acked; irq_deferred &= ~acked;
     uint32_t bits = (arm7_recv_empty() ? 0 : IRQ_IPC_RECV) | irq_pending_extra;
     bits &= io32(0x210);
     if (!bits) return 0;
+    if (bits & irq_deferred) {
+        irq_deferred_delivered++;
+        HLE(ORIGINAL, "Interrupt nach Freigabe in IE nachgeliefert (stand in IF)");
+    }
+    irq_deferred &= ~bits;
     irq_pending_extra &= ~bits;
     raise_irq(c, bits);
     return 1;
@@ -992,6 +1061,7 @@ static void dump_frame(const char *tag) {
 void platform_idle(CPU *c) {
     irq_force = 1;
     HLE(SIMULIERT, "Leerlauf in OS_SelectThread: Interrupt trotz gesperrtem I-Bit");
+    if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: all threads wait for it */
     if (card_countdown || card_fire_pending) {   /* alle warten: die Karten-Übertragung wird fertig */
         card_countdown = 0;
         card_fire();
@@ -1126,6 +1196,7 @@ static void vblank(CPU *c) {
 #endif
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
+    if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: at the latest after a frame */
     arm7_save_vblank();   /* BISR 0.2.7: Spielstand kurz nach dem Schreiben sichern (nur mit --save) */
     {   /* Fehlersuche: BIS_PROFILE_FROM=frame zählt "Häufigste" erst ab diesem Frame */
         static long long prof_from = -2;
@@ -1308,6 +1379,7 @@ void rc_mcr(CPU *c, int a, int b, int d, int e, uint32_t v) {
          * (~0,1 ms je Block) und ihr Interrupt weckt den Prozessor. Ohne das zählte der
          * Countdown im Halt nicht weiter und jeder Block kostete einen Frame. */
         if (card_countdown || card_fire_pending) { card_countdown = 0; card_fire(); }
+        if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: likewise the ARM7 card reply */
         /* Steht schon ein Interrupt an (z. B. ARM7-Antwort), weckt der den
          * Prozessor sofort; sonst vergeht ein Frame. */
         if (!deliver_pending(c)) { if (halt_to_vcount()) deliver_pending(c); else vblank(c); }
@@ -1660,6 +1732,9 @@ int main(int argc, char **argv) {
     }
     text_speed_set(text_speed_parse(getenv("BIS_TEXT_SPEED")));   /* BISR */
     if (getenv("BIS_CARD_DELAY")) card_delay = (uint32_t)strtoul(getenv("BIS_CARD_DELAY"), NULL, 0);
+    /* BISR 0.3.1: ARM7 save/card request time (memory accesses); BIS_CARD_REPLY_DELAY=0 = the old
+     * instant reply, for comparison only (it leaves the game's save status stuck at BUSY) */
+    arm7_set_card_reply_delay(getenv("BIS_CARD_REPLY_DELAY") ? (uint32_t)strtoul(getenv("BIS_CARD_REPLY_DELAY"), NULL, 0) : 4096u);
     if (getenv("BIS_DUMP_EVERY")) dump_every = strtoull(getenv("BIS_DUMP_EVERY"), NULL, 0);   /* Bild alle N Frames */
     if (getenv("BIS_DUMP_FROM")) dump_from = strtoull(getenv("BIS_DUMP_FROM"), NULL, 0);
 #ifdef PLATFORM_SDL
@@ -1746,6 +1821,12 @@ int main(int argc, char **argv) {
     fprintf(stderr, "  [video] %llu frames shown, %llu of them when line 0 was reached\n",
             (unsigned long long)present_count, (unsigned long long)present_at_line0);
 #endif
+    /* BISR 0.3.1: interrupts that waited in IF for the game to enable them in IE */
+    fprintf(stderr, "  [irq] %llu interrupt(s) delivered after the game re-enabled them in IE\n",
+            (unsigned long long)irq_deferred_delivered);
+    if (bisr_guard_skipped())   /* BISR 0.3.1: game_guards.c */
+        fprintf(stderr, "  [battle] %u impossible texture transfer(s) skipped (see the [battle] lines above)\n",
+                bisr_guard_skipped());
     /* Spielstand sichern (nur mit --save). BISR 0.2.9: with retries; if it still fails, the
      * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
     int save_ok = arm7_flush_save_final();

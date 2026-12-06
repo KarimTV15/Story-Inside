@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### 0.3.1-preview "emulator comparison: saves and battles" (build format 13; untested in game)
+
+Compared BISR's hardware behaviour with melonDS (`8818c4f`), DeSmuME (`b549f71`) and GBATEK,
+read only; no code copied (docs/EMULATOR_COMPARISON.md). Fixes:
+- `arm7_hle.c`, `boot_test.c` (BISR): **save status stuck at BUSY** (probable cause of "saving
+  does not work"). The ARM7 replacement answered card requests inside the ARM9's write to the
+  send FIFO. NitroSDK's card thread sends a request and only then sleeps until the reply
+  (`CARDi_Request`), so with an instant reply it never slept: the whole asynchronous request,
+  including the game's `writeDone`/`readDone`, finished before `backupWrite`/`backupRead`
+  continued with `status = BACKUP_BUSY`. The status then stayed BUSY; the save menu (ov129)
+  polls it after `writeSavePrimary`. The card reply is now held for `BIS_CARD_REPLY_DELAY`
+  memory accesses (default 4096), released at once when every thread waits, and at the next
+  VBlank at the latest. `cmd->result` is still written at once. docs/SAVE_ROOT_CAUSE.md.
+- `boot_test.c` (BISR): **interrupts masked in IE were lost.** IF was set, but the interrupt was
+  never delivered once IE enabled it (hardware: IME && (IE & IF); melonDS `NDS::UpdateIRQ`).
+  The battle loop (`clBtlSys::run`) masks VBlank around its manual texture flush, so the VBlank
+  task of such a frame never ran. Latched bits are dropped when the game acknowledges them in
+  IF. Count at exit: `[irq] n interrupt(s) delivered after the game re-enabled them in IE`.
+- `boot_test.c` (BISR): **DMA start modes 2 (HBlank) and 3 (start of display) never ran** and
+  their channels stayed enabled for ever. Now run per line (lines 0-191, resp. 2-193 and
+  stopped on line 194, as melonDS `GPU.cpp`), also for lines skipped by Halt/VBlank waits;
+  repeat keeps them enabled. Mode 4 (main memory display) is logged once per CNT value.
+- `recomp.py` (BISR): **four CPU instruction bugs** found by a differential fuzzer against
+  Unicorn's ARM926 model: `mrs rd, cpsr` returned no N/Z/C/V; `msr cpsr_f` did not set them;
+  logical ops with S and a rotated immediate did not set C from bit 31 of the immediate;
+  `ldm rn!` with rn in the list never wrote back (ARMv5: writes back if rn is the only or
+  not the last register; GBATEK, melonDS `A_LDM`).
+- `game_guards.c` (new, BISR, hle.txt): **battle crash containment.** `doTilesToLinear4bpp`
+  (0x0201fc40) and `doTilesToLinear8bpp` (0x0201fc98) check the transfer entry first; an
+  impossible one (the crash had 0x1ff0 tiles per row) is logged with all fields and skipped.
+  Not a root-cause fix: docs/BATTLE_CRASH_ANALYSIS.md.
+- Tests: `port_recomp_semantics` (fixed cases for the four bugs, all failing on the old
+  recompiler; `--fuzz N seed` mode, 10,000 random instructions, 0 differences);
+  `port_save_trace` (held card reply; the game's order of operations replayed with the real
+  ARM7 code: old = BUSY for good, new = IDLE); `port_game_guards`; `port_whole_app` (HBlank and
+  start-of-display DMA).
+- Version 0.3.1-preview; build format 13 (existing builds are rebuilt once).
+
+
 ### Save diagnostics (build format 12; untested in game)
 
 The owner's newest EU log (0.3.0 build, 24,000 frames, normal exit, no crash, 0 calls without

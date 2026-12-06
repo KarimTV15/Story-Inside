@@ -46,6 +46,8 @@ STUB(rc_orig_func_02017b50)
 STUB(rc_orig_func_02017b60)
 STUB(rc_orig_func_02017ba4)
 STUB(rc_orig_func_02017bec)
+STUB(rc_orig_func_0201fc40)
+STUB(rc_orig_func_0201fc98)
 STUB(rc_func_02019a18)
 STUB(rc_func_02045cb8)
 STUB(rc_func_020471dc)
@@ -335,6 +337,40 @@ void rc_main(CPU *c) {
         frames(1);
         frontend_host_input(&hi);
         CHECK(!hi.touch_down);
+    }
+
+    /* --- BISR 0.3.1: line-timed DMA (HBlank = start mode 2, start of display = 3). Before,
+     * these never ran and the channel stayed enabled for good. Halt jumps to line 192; the
+     * frame in between has (DMA channel 2) HBlanks on lines 0-191; start-of-display transfers run on
+     * lines 2-193 and stop at line 194 (melonDS GPU.cpp). */
+    {
+        const uint32_t tab = 0x02310000u, dst = 0x02311000u;
+        for (uint32_t i = 0; i < 400; i++) wr16(tab + 2 * i, 0x1000 + i);
+        /* one-shot HBlank DMA, 1 halfword: runs once, then the channel is off */
+        wr32(dst, 0);
+        wr32(0x040000c8u, tab); wr32(0x040000ccu, dst);
+        wr32(0x040000d0u, 0x80000000u | 2u << 27 | 1);
+        CHECK(rd16(dst) == 0);                 /* not before the next HBlank */
+        frames(1);
+        CHECK(rd16(dst) == 0x1000);
+        CHECK(!(rd32(0x040000d0u) & 0x80000000u));
+        /* repeating HBlank DMA, destination reloaded: one transfer per visible line */
+        wr32(0x040000c8u, tab); wr32(0x040000ccu, dst);
+        wr32(0x040000d0u, 0x80000000u | 2u << 27 | 1u << 25 | 3u << 21 | 1);
+        frames(1);
+        printf("harness: HBlank DMA: last value %04x after one frame (expected 10bf)\n", rd16(dst));
+        CHECK(rd16(dst) == 0x1000 + 191);
+        CHECK(rd32(0x040000d0u) & 0x80000000u);   /* repeat: stays on */
+        wr32(0x040000d0u, 0);
+        /* start-of-display DMA with repeat, enabled in VBlank (line 192): one transfer on
+         * line 193, then line 194 switches it off (melonDS GPU.cpp StartScanline) */
+        wr32(0x040000c8u, tab + 0x100); wr32(0x040000ccu, dst);
+        wr32(0x040000d0u, 0x80000000u | 3u << 27 | 1u << 25 | 3u << 21 | 1);
+        frames(1);
+        printf("harness: start-of-display DMA: value %04x, enable %u (expected 1080, 0)\n", rd16(dst),
+               (unsigned)(rd32(0x040000d0u) >> 31));
+        CHECK(rd16(dst) == 0x1080);
+        CHECK(!(rd32(0x040000d0u) & 0x80000000u));
     }
 
     /* --- a longer stretch: frame pacing must hold */

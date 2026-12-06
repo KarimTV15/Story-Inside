@@ -277,8 +277,38 @@ static uint32_t backup_addr(uint32_t addr) {
     return (backup_size & (backup_size - 1)) == 0 ? addr & (backup_size - 1) : addr % backup_size;
 }
 
+/* BISR 0.3.1: the card reply (PXI tag FS) is held for a while instead of being in the receive
+ * FIFO at once. NitroSDK's card thread sends a request and only then disables interrupts
+ * and sleeps until the reply (CARDi_Request in libraries/card/src/card_request.c). The real
+ * ARM7 needs far longer than those few instructions (it drives the SPI save chip; GBATEK,
+ * melonDS CartRetail::SRAMWrite_EEPROM). An instant reply was delivered before the card
+ * thread slept, so an asynchronous request ran to completion - callback included - inside
+ * CARDi_SetTask, before the caller got control back. The game's backupWrite/backupRead
+ * (mlbis-decomp main/backup.c) set "status = BACKUP_BUSY" right AFTER starting the
+ * request, which then overwrote the IDLE that writeDone/readDone had already set: the
+ * status stayed BUSY for good, and the save menu (ov129), which polls getBackupStatus after
+ * writeSavePrimary, waited for ever. The host releases the reply after
+ * arm7_card_reply_delay memory accesses, when every thread waits, or at the next VBlank. */
+uint32_t arm7_card_countdown;
+static uint32_t card_reply_delay;   /* 0 = reply at once (unit tests); the game uses 4096 */
+static int card_reply_held;
+void arm7_set_card_reply_delay(uint32_t accesses) { card_reply_delay = accesses; }
+int arm7_card_reply_held(void) { return card_reply_held; }
+void arm7_card_reply_release(void) {
+    arm7_card_countdown = 0;
+    if (!card_reply_held) return;
+    card_reply_held = 0;
+    reply(TAG_FS, 1, 0);
+}
+
 static void card_finish(uint32_t result) {
     if (card_cmd_buf) wr32(card_cmd_buf + 0, result);   /* cmd->result */
+    if (card_reply_delay) {
+        card_reply_held = 1;
+        arm7_card_countdown = card_reply_delay;
+        HLE(SIMULIERT, "ARM7 Karte: Antwort nach kurzer Bearbeitungszeit");
+        return;
+    }
     reply(TAG_FS, 1, 0);
 }
 

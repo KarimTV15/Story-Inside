@@ -27,3 +27,11 @@ typedef struct {
 } Arm7SaveStats;
 void arm7_save_stats(Arm7SaveStats *s);
 uint32_t arm7_card_result(void);   /* cmd->result of the last card command */
+/* BISR 0.3.1: card replies take time, as on hardware (see card_finish in arm7_hle.c).
+ * delay = memory accesses until the reply (0 = at once). The host counts arm7_card_countdown
+ * down and calls arm7_card_reply_release() when it reaches 0, when every thread waits, and
+ * at VBlank. */
+extern uint32_t arm7_card_countdown;
+void arm7_set_card_reply_delay(uint32_t accesses);
+int arm7_card_reply_held(void);
+void arm7_card_reply_release(void);

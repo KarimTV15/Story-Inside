@@ -45,7 +45,7 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
-        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c ${BISR_RT}/save_trace.c
+        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c ${BISR_RT}/save_trace.c ${BISR_RT}/game_guards.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
@@ -140,6 +140,12 @@ bisr_port_c_options(bis_test_save_trace)
 target_include_directories(bis_test_save_trace PRIVATE ${BISR_PORT_DIR}/test/romfree)
 add_test(NAME port_save_trace COMMAND bis_test_save_trace ${CMAKE_CURRENT_BINARY_DIR})
 
+# BISR 0.3.1: guard against impossible texture-transfer entries (battle crash)
+add_executable(bis_test_game_guards ${BISR_PORT_DIR}/test/test_game_guards.c ${BISR_RT}/game_guards.c)
+bisr_port_c_options(bis_test_game_guards)
+target_include_directories(bis_test_game_guards PRIVATE ${BISR_PORT_DIR}/test/romfree ${BISR_RT})
+add_test(NAME port_game_guards COMMAND bis_test_game_guards)
+
 # ---- BISR: ARM7 sound driver with synthetic sequences (pitch, LFO, portamento, queue)
 add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c)
 bisr_port_c_options(bis_test_sound)
@@ -174,4 +180,5 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME port_rom_check COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/test_rom_check.py)
   add_test(NAME port_region_config COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/test_region_config.py)
   add_test(NAME port_recomp_entries COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/test_recomp_entries.py)
+  add_test(NAME port_recomp_semantics COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/test_recomp_semantics.py)
 endif()

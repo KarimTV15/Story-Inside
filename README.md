@@ -20,11 +20,12 @@ hardware. No ROMs or copyrighted game assets are included.
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Pre-release 0.3.0-preview.** Not playable from start to finish. The game boots and the
-> field can be played (short tests by the owner, Europe and USA). **Saving is not confirmed
-> to work**, and 0.3.0's fixes (calls the recompiled game used to skip) have not been played
-> yet. Features marked "untested in game" were checked with synthetic tests only. Back up
-> your save. Existing builds are rebuilt once (BISR.exe asks).
+> **Pre-release 0.3.1-preview.** Not playable from start to finish. The game boots and the
+> field can be played (short tests by the owner, Europe and USA). **Saving and battles are not
+> confirmed to work**: 0.3.1 fixes the probable cause of the save failure and two hardware
+> differences behind the battle crash, but these fixes have not been played yet. Features
+> marked "untested in game" were checked with synthetic tests only. Back up your save.
+> Existing builds are rebuilt once (BISR.exe asks).
 >
 > BISR is an independent, unofficial software project. It is not affiliated with, endorsed
 > by, sponsored by or associated with Nintendo or AlphaDream. All third-party trademarks

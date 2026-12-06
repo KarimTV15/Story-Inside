@@ -169,6 +169,34 @@ int main(int argc, char **argv) {
     save_trace_summary();
     bisr_remove(path);
 
+    /* ---- BISR 0.3.1: the card reply takes time. Model of the game's order (mlbis-decomp
+     * main/backup.c backupWrite and NitroSDK card_request.c CARDi_Request): the card thread
+     * sends the request and runs on until it sleeps; a reply that is already there is
+     * delivered first and writeDone sets IDLE. Only then does backupWrite continue with
+     * "status = BUSY". The completion that arrives later sets IDLE again. */
+    for (int delay = 0; delay <= 1; delay++) {
+        enum { ST_IDLE = 0, ST_BUSY = 1 };
+        arm7_set_card_reply_delay(delay ? 4096u : 0u);
+        int status = ST_IDLE;
+        wr32(CMD_BUF + 0x0c, GAME_RAM); wr32(CMD_BUF + 0x10, 0x1f00); wr32(CMD_BUF + 0x14, 32);
+        send(PROGRAM_BACKUP);                                                 /* card thread: CARDi_SendPxi */
+        if (!arm7_recv_empty()) { arm7_recv_pop(); status = ST_IDLE; }       /* reply before the thread slept */
+        status = ST_BUSY;                                                     /* backupWrite after CARDi_SetTask */
+        if (delay) {
+            CHECK(arm7_card_reply_held());
+            CHECK(arm7_recv_empty());
+            CHECK(arm7_card_countdown == 4096u);
+            CHECK(rd32(CMD_BUF) == 0);           /* cmd->result is already written, as on hardware */
+            arm7_card_reply_release();          /* the host: countdown over, all threads wait, or VBlank */
+            CHECK(!arm7_card_reply_held());
+        }
+        if (!arm7_recv_empty()) { arm7_recv_pop(); status = ST_IDLE; }       /* writeDone */
+        printf("  reply delay %s: backup status after the write: %s\n", delay ? "4096" : "0 (old)",
+               status == ST_IDLE ? "IDLE" : "BUSY (stuck: the save menu waits for ever)");
+        CHECK(status == (delay ? ST_IDLE : ST_BUSY));
+    }
+    arm7_set_card_reply_delay(0);
+
     if (failures) { printf("test_save_trace: %d FAILURES\n", failures); return 1; }
     puts("test_save_trace: all checks passed");
     return 0;

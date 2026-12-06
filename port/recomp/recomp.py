@@ -374,7 +374,11 @@ class Translator:
     def shifter(self, ops, insn, want_carry=False):
         """Operand 2 -> (C-Ausdruck, Carry-Ausdruck oder None)."""
         if ops[0].startswith("#"):
-            return f"0x{imm(ops[0]):08x}u", None
+            v = imm(ops[0])
+            # BISR 0.3.1: an immediate above 0xff is encoded with a rotation, and then the
+            # shifter carry (ands/movs/tst ...) is bit 31 of the value (ARM ARM A5.1.3).
+            # Was: carry unchanged. Found by the differential test (test/test_recomp_semantics.py --fuzz).
+            return f"0x{v:08x}u", (f"{v >> 31}u" if v > 0xff else None)
         val = self.reg(ops[0], insn)
         if len(ops) == 1:
             return val, None
@@ -611,12 +615,28 @@ class Translator:
         if base in ("swi", "svc"):
             return f"rc_swi(c, 0x{imm(ops[0]):x});"
         if base == "mrs":
-            return f"{self.reg(ops[0], insn)} = rc_mrs(c, {int(ops[1].lower() == 'spsr')});"
+            rd = self.reg(ops[0], insn, read=False)
+            if ops[1].lower() == "spsr":
+                return f"{rd} = rc_mrs(c, 1);"
+            # BISR 0.3.1: the condition flags are part of the CPSR (they live in c->n/z/cf/v);
+            # rc_mrs only knows the control bits. Found by the differential test against an
+            # ARM926 model (port/recomp/test/test_recomp_semantics.py (fuzz mode)).
+            return (f"{rd} = (rc_mrs(c, 0) & 0x0fffffffu) | c->n << 31 | c->z << 30 | c->cf << 29"
+                    f" | c->v << 28;")
         if base == "msr":
             field = ops[0].lower()
             src = (f"0x{imm(ops[1]):08x}u" if ops[1].startswith("#")
                    else self.reg(ops[1], insn))
-            return f'rc_msr(c, "{field}", {src});'
+            if not field.startswith("cpsr"):
+                return f'rc_msr(c, "{field}", {src});'
+            # BISR 0.3.1: msr cpsr_f sets the flags; only the c/x/s fields go to the runtime
+            mask = field.split("_", 1)[1] if "_" in field else "fc"
+            code = "{ uint32_t t = " + src + ";"
+            if "f" in mask:
+                code += " c->n = t >> 31; c->z = (t >> 30) & 1; c->cf = (t >> 29) & 1; c->v = (t >> 28) & 1;"
+            if any(k in mask for k in "cxs"):
+                code += f' rc_msr(c, "{field}", t);'
+            return code + " }"
         if base in ("mcr", "mrc"):
             # mcr p15, 0, r0, c7, c10, 4  -> Cache/MPU: auf dem PC ohne Wirkung
             cp = ops[0]
@@ -801,7 +821,7 @@ class Translator:
                 }.get((op, mode), mode)
         start = {"ia": "0", "ib": "4", "da": f"-{4 * n - 4}", "db": f"-{4 * n}"}[mode]
         new_base = f"{base} + {4 * n}" if mode in ("ia", "ib") else f"{base} - {4 * n}"
-        out = [f"{{ uint32_t a = {base} + ({start});"]
+        out = [f"{{ uint32_t a = {base} + ({start})" + (f", nb = {new_base};" if wb else ";")]
         returns = False
         for i, r in enumerate(regs):
             if op == "stm":
@@ -811,8 +831,14 @@ class Translator:
                 returns = True
             else:
                 out.append(f"c->r[{r}] = rd32(a + {4 * i});")
-        if wb and not (op == "ldm" and REGS[base_s.rstrip("!")] in regs):
-            out.append(f"{base} = {new_base};")
+        # BISR: ARMv5 (ARM946E-S) LDM with writeback and the base register in the list: the
+        # written-back address wins when the base is the only register or not the last one,
+        # otherwise the loaded value stays (GBATEK "ARM Opcodes: Memory: Block Data Transfer";
+        # same rule in melonDS src/ARMInterpreter_LoadStore.cpp A_LDM). Found by
+        # port/recomp/test/test_recomp_semantics.py (fuzz mode) against Unicorn's ARM926 model.
+        bi = REGS[base_s.rstrip("!")]
+        if wb and not (op == "ldm" and bi in regs and n > 1 and regs[-1] == bi):
+            out.append(f"{base} = nb;")
         if returns:
             if REGS[base_s.rstrip("!")] != 13:
                 out.append(f"rc_jump_indirect(c, rd32(a + {4 * (n - 1)})); return;")
