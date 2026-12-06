@@ -121,6 +121,12 @@ accepted only after every code module matched during the build; see
   controller; find what breaks in battles, saving and progression.
 - Battles: not verified upstream or here. No static evidence of a specific
   blocker yet; needs the play test or headless runs with a ROM.
+- Real-ROM evidence (0.3.0 build, third log, EU, 24000 frames, normal exit): 0 calls without
+  target, no recompiler TODOs, no crash; the game again read its save (34 reads) and sent
+  **no write command**. The ARM7 save code is covered by `port_save`; reads and writes use the
+  same ARM9 card task thread, and reads work. Build format 12 adds `save_trace.c`, a trace of
+  the game's own save functions plus a save summary with a verdict at exit, to show whether
+  the game tried to save at all (untested in game; needs the owner's next log).
 - Real-ROM evidence (0.3.0, second log): the owner's EU `game.log` from a game built before
   0.3.0 (its messages lack 0.3.0's "(in function)" detail), 31252 frames: the game read the
   save 34 times and sent no write command, then stopped with "Aufruf ueber Nullzeiger" (call

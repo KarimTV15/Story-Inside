@@ -37,6 +37,7 @@
 #include "png.h"
 #include "restart.h"
 #include "text_speed.h"
+#include "save_trace.h"   /* BISR 0.2.10 */
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -1611,6 +1612,7 @@ static void crash_report(const char *what) {
     fprintf(stderr, "\nBISR CRASH: frame %llu; writing the save if the game changed it\n", (unsigned long long)frames);
     fflush(stderr);
     arm7_flush_save();   /* atomic and read back: a crash never leaves a half-written file */
+    save_trace_summary();   /* BISR 0.2.10 */
     fflush(stderr);
 }
 
@@ -1747,6 +1749,7 @@ int main(int argc, char **argv) {
     /* Spielstand sichern (nur mit --save). BISR 0.2.9: with retries; if it still fails, the
      * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
     int save_ok = arm7_flush_save_final();
+    save_trace_summary();   /* BISR 0.2.10: game save calls, card commands, file, verdict */
     if (!save_ok) {
         const char *msg = "";
         arm7_save_status(&msg, NULL);

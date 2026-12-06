@@ -25,7 +25,7 @@ inline constexpr std::string_view kVersion = "0.3.0-preview";
 // 8 = one build per release (profile eur/usa, extract/<release>) (0.2.8).
 // 9 = checked saves and save notices, 2D frame timing and renderer, DS mixer level (0.2.9).
 // 10 = indirect calls into functions dsd merged, computed jumps via a register, crash report (0.3.0).
-inline constexpr int kBuildFormat = 11;   // must equal setup_game.py BUILD_FORMAT
+inline constexpr int kBuildFormat = 12;   // must equal setup_game.py BUILD_FORMAT
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -187,6 +187,9 @@ SaveSnapshot snapshot_save(const fs::path& save);
 std::string describe_save(const SaveSnapshot& s);
 // Status line after the game process ended (exit code of the game).
 std::string game_end_message(int exit_code, const SaveSnapshot& before, const SaveSnapshot& after);
+// BISR 0.2.10: the game's own save verdict from game.log (the last "[save] result: ..." line),
+// e.g. "the game did not try to save in this session (no backupWrite call)". Empty if none.
+std::string save_verdict(std::string_view game_log);
 
 // Copies the save into <saves>/backups/bis-<stamp>.sav unless the newest backup is identical,
 // then keeps only the newest `keep` backups. Returns the new backup, or empty if none was made.

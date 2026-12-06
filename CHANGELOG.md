@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+### Save diagnostics (build format 12; untested in game)
+
+The owner's newest EU log (0.3.0 build, 24,000 frames, normal exit, no crash, 0 calls without
+target) again shows 34 save reads and **no write command**. The ARM7 side (`arm7_hle.c`)
+handles PROGRAM_BACKUP/WRITE_BACKUP/VERIFY_BACKUP and is covered by `port_save`; the game's
+ARM9 card library uses the same task thread for reads (which work) and writes. So the write
+never started on the game's side, or stopped before the card command: the logs could not tell
+which. New:
+- `save_trace.c` (BISR, hle.txt): logs every call of the game's save functions
+  (`backupInit/Read/Write/Wait`, `writeDone`, `lockBackup`, `getBackupStatus`,
+  `writeSavePrimary/Backup`, `commitSave`; names and addresses from the CC0 decompilation,
+  identical in the EU and USA configurations) with arguments and results. The original code
+  runs unchanged.
+- `arm7_hle.c` (BISR): every write, verify, status and erase command is logged (not only with
+  `BIS_SAVELOG=1`), with the changed address range and pages; file writes are logged with a
+  CRC-32 of the save memory.
+- At exit (and in a crash report) a save summary: game save calls, card commands, file writes,
+  and one verdict line saying where the chain game -> card -> file stopped. BISR.exe shows that
+  verdict after the game ends ("Save check: ...").
+- Tests: `port_save_trace` (synthetic stand-ins for the game's save code through the trace,
+  the real card code and the real file code: no call, refused, started but never sent,
+  complete save with file contents and CRC); launcher `save_verdict` test.
+
 ### 0.3.0-preview "first GitHub pre-release" (fixes untested in game)
 
 From the owner's first `game.log` of the USA build (0.2.9, about 18,800 frames, real ROM):

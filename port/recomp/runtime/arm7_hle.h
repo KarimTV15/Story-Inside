@@ -18,3 +18,12 @@ int arm7_flush_save_final(void);
 /* BISR 0.2.9: last save status for the window ("Save file written" / an error).
  * Returns 1 while the newest game data is not in the file. serial changes with the message. */
 int arm7_save_status(const char **message, unsigned *serial);
+/* BISR 0.2.10: counters for the save summary at exit */
+typedef struct {
+    unsigned reads, writes, verifies, verify_failed, unsupported, file_writes, file_errors;
+    int dirty, has_file;
+    unsigned frames, last_file_frame;
+    uint32_t size, crc, last_file_crc;
+} Arm7SaveStats;
+void arm7_save_stats(Arm7SaveStats *s);
+uint32_t arm7_card_result(void);   /* cmd->result of the last card command */

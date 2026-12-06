@@ -45,7 +45,7 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
-        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c
+        ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c ${BISR_RT}/save_trace.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
@@ -132,6 +132,13 @@ add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_h
                ${BISR_RT}/bisr_io.c)
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
+
+# ---- BISR 0.2.10: trace of the game's save calls + summary verdict, through the real card code
+add_executable(bis_test_save_trace ${BISR_PORT_DIR}/test/test_save_trace.c ${BISR_RT}/save_trace.c
+               ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/bisr_io.c)
+bisr_port_c_options(bis_test_save_trace)
+target_include_directories(bis_test_save_trace PRIVATE ${BISR_PORT_DIR}/test/romfree)
+add_test(NAME port_save_trace COMMAND bis_test_save_trace ${CMAKE_CURRENT_BINARY_DIR})
 
 # ---- BISR: ARM7 sound driver with synthetic sequences (pitch, LFO, portamento, queue)
 add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c)

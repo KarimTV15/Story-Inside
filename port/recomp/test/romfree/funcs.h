@@ -13,6 +13,18 @@ void rc_OS_RescheduleThread(CPU *c);
 void rc_orig_OS_SelectThread(CPU *c);
 void rc_orig_func_01ff8d18(CPU *c);
 void rc_orig_func_0200ef50(CPU *c);
+/* BISR 0.2.10: originals of the game's save functions (save_trace.c) */
+void rc_orig_func_02017758(CPU *c);
+void rc_orig_func_0201793c(CPU *c);
+void rc_orig_func_020179a4(CPU *c);
+void rc_orig_func_020179d8(CPU *c);
+void rc_orig_func_02017a54(CPU *c);
+void rc_orig_func_02017a88(CPU *c);
+void rc_orig_func_02017b0c(CPU *c);
+void rc_orig_func_02017b50(CPU *c);
+void rc_orig_func_02017b60(CPU *c);
+void rc_orig_func_02017ba4(CPU *c);
+void rc_orig_func_02017bec(CPU *c);
 void rc_func_02019a18(CPU *c);
 void rc_func_02045cb8(CPU *c);
 void rc_func_020471dc(CPU *c);

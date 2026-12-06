@@ -112,6 +112,20 @@ static struct {
     unsigned serial;              /* changes whenever message changes */
 } sv = { .lo = UINT32_MAX };
 static int save_log_verbose = -1;
+static unsigned save_frames;          /* BISR 0.2.10: frames since start (arm7_save_vblank) */
+static unsigned save_lines;           /* BISR 0.2.10: always-on lines written so far (capped) */
+static unsigned save_last_file_frame; /* frame of the last successful file write */
+static uint32_t save_last_file_crc;
+
+/* BISR 0.2.10: CRC-32 (IEEE) of the save memory, so a log line identifies the exact contents */
+static uint32_t save_crc32(const uint8_t *p, uint32_t n) {
+    uint32_t c = 0xffffffffu;
+    for (uint32_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
 
 static int save_verbose(void) {
     if (save_log_verbose < 0) save_log_verbose = getenv("BIS_SAVELOG") && strcmp(getenv("BIS_SAVELOG"), "0") != 0;
@@ -171,12 +185,15 @@ void arm7_flush_save(void) {
     if (save_write_file()) {
         backup_dirty = 0;
         sv.file_writes++;
+        save_last_file_frame = save_frames;
+        save_last_file_crc = save_crc32(backup, backup_size);
         sv.lo = UINT32_MAX;
         sv.hi = 0;
-        fprintf(stderr, "  [save] file written and checked: %s (%lu bytes; game changed 0x%04lx-0x%04lx; "
-                        "%u writes, %u verifies, %u verify failures so far)\n",
-                backup_path, (unsigned long)backup_size, (unsigned long)(lo == UINT32_MAX ? 0 : lo),
-                (unsigned long)hi, sv.writes, sv.verifies, sv.verify_failed);
+        fprintf(stderr, "  [save] FILE_WRITTEN frame %u: %s (%lu bytes, read back and compared, CRC-32 %08lx; "
+                        "game changed 0x%04lx-0x%04lx; %u writes, %u verifies, %u verify failures so far)\n",
+                save_frames, backup_path, (unsigned long)backup_size, (unsigned long)save_last_file_crc,
+                (unsigned long)(lo == UINT32_MAX ? 0 : lo), (unsigned long)hi, sv.writes, sv.verifies,
+                sv.verify_failed);
         if (sv.error || sv.file_writes == 1 || sv.file_errors) {
             char m[384];
             snprintf(m, sizeof m, "Save file written (%s)", backup_path);
@@ -207,6 +224,21 @@ int arm7_flush_save_final(void) {
     return 0;
 }
 
+/* BISR 0.2.10: counters for the exit summary (save_trace.c) */
+void arm7_save_stats(Arm7SaveStats *s) {
+    s->reads = sv.reads; s->writes = sv.writes; s->verifies = sv.verifies;
+    s->verify_failed = sv.verify_failed; s->unsupported = sv.unsupported;
+    s->file_writes = sv.file_writes; s->file_errors = sv.file_errors;
+    s->dirty = backup_dirty; s->has_file = backup_path != NULL;
+    s->frames = save_frames; s->last_file_frame = save_last_file_frame;
+    s->size = backup_size;
+    s->crc = save_crc32(backup, backup_size);
+    s->last_file_crc = save_last_file_crc;
+}
+
+/* BISR 0.2.10: cmd->result of the last card command (CARD_GetResultCode on the ARM9) */
+uint32_t arm7_card_result(void) { return card_cmd_buf ? rd32(card_cmd_buf) : 0xffffffffu; }
+
 int arm7_save_status(const char **message, unsigned *serial) {
     if (message) *message = sv.message;
     if (serial) *serial = sv.serial;
@@ -221,6 +253,7 @@ int arm7_save_status(const char **message, unsigned *serial) {
 static unsigned backup_retry_wait;   /* BISR 0.2.9: frames until the next try after a failure */
 
 void arm7_save_vblank(void) {
+    save_frames++;
     if (!backup_dirty) { backup_quiet_frames = backup_dirty_frames = backup_retry_wait = 0; return; }
     backup_quiet_frames++;
     backup_dirty_frames++;
@@ -274,8 +307,13 @@ static void card_command(uint32_t data) {
     uint32_t len = card_cmd_buf ? rd32(card_cmd_buf + CMD_LEN) : 0;
     uint32_t caps = card_cmd_buf ? rd32(card_cmd_buf + CMD_CAPS) : 0;
     if (len > backup_size) len = backup_size;   /* the SDK sends at most 256 bytes per command */
-    if (save_verbose() && data != CARD_REQ_INIT)
-        fprintf(stderr, "  [save] card %s src %08x dst %08x len %u\n", card_req_name(data), src, dst, len);
+    /* BISR 0.2.10: every command that changes or checks the save memory is always logged
+     * (reads only with BIS_SAVELOG=1: the game reads its whole save at start) */
+    if (data != CARD_REQ_INIT && (save_verbose() || (data != CARD_REQ_READ_BACKUP && save_lines < 400))) {
+        save_lines++;
+        fprintf(stderr, "  [save] card %s frame %u: src %08x dst %08x len %u\n", card_req_name(data),
+                save_frames, src, dst, len);
+    }
     if (caps && data >= CARD_REQ_READ_BACKUP && data <= CARD_REQ_VERIFY_BACKUP && !(caps & (1u << data))) {
         static int warned;
         if (warned++ < 5)   /* still carried out: the save must not be lost because of this */
@@ -311,6 +349,13 @@ static void card_command(uint32_t data) {
         sv.writes++;
         for (uint32_t i = 0; i < len; i++) backup[backup_addr(dst + i)] = rd8(src + i);
         save_changed(dst, len);
+        if (len && save_lines < 400) {
+            save_lines++;
+            uint32_t page = card_cmd_buf ? rd32(card_cmd_buf + CMD_PAGE) : 0;
+            if (!page) page = 32;
+            fprintf(stderr, "  [save] MEMORY_UPDATED 0x%04x-0x%04x (%u bytes, page %u-%u), file pending\n",
+                    dst, dst + len - 1, len, dst / page, (dst + len - 1) / page);
+        }
         HLE(SIMULIERT, "ARM7 Karte: Spielstand schreiben/programmieren");
         card_finish(CARD_OK);
         return;

@@ -263,6 +263,12 @@ TEST_CASE("launcher: save status after a game session (0.2.9)") {
     CHECK(!none.exists);
     CHECK(describe_save(none).find("No save file yet") != std::string::npos);
     CHECK(game_end_message(0, none, none).find("not changed") != std::string::npos);
+    // BISR 0.2.10: the game's verdict from game.log (last one wins; none -> empty)
+    CHECK(save_verdict("").empty());
+    CHECK(save_verdict("  [save] card PROGRAM_BACKUP\n").empty());
+    CHECK(save_verdict("x\r\n  [save] result: first\r\n  [save] result: the game did not try to save\r\nBISR: normal exit\r\n") ==
+          "the game did not try to save");
+    CHECK(save_verdict("  [save] result: no newline at end") == "no newline at end");
     write(save, std::string(kSaveSize, '\xff'));
     const auto first = snapshot_save(save);
     CHECK(first.exists && first.size == kSaveSize);

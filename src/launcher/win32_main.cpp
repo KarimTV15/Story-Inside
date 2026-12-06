@@ -1568,7 +1568,13 @@ void on_game_done(DWORD code) {
     }
     // BISR 0.2.9: say what happened to the save file, from the file itself and the exit code
     const auto save_after = snapshot_save(g.play_save);
-    set_status(game_end_message(static_cast<int>(code), g.save_before, save_after));
+    {
+        // BISR 0.2.10: plus the game's own verdict (what its save code did, what reached the file)
+        std::string msg = game_end_message(static_cast<int>(code), g.save_before, save_after);
+        const std::string verdict = save_verdict(read_text(g.paths.logs() / "game.log"));
+        if (!verdict.empty()) msg += " Save check: " + verdict + ".";
+        set_status(msg);
+    }
     log_line("Game ended with code " + std::to_string(code) + ". " + describe_save(save_after));
     if (code == 0 || code == 5) {
         // the game's own save log lines, so the result is visible here

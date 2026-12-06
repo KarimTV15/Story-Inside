@@ -615,6 +615,15 @@ std::string game_end_message(int exit_code, const SaveSnapshot& before, const Sa
     }
 }
 
+std::string save_verdict(std::string_view log) {
+    static constexpr std::string_view key = "[save] result: ";
+    const auto pos = log.rfind(key);
+    if (pos == std::string_view::npos) return {};
+    auto line = log.substr(pos + key.size());
+    line = line.substr(0, line.find_first_of("\r\n"));
+    return std::string(line);
+}
+
 fs::path backup_save(const fs::path& save_file, std::string_view stamp, std::size_t keep) {
     std::error_code ec;
     if (!fs::exists(save_file, ec) || fs::file_size(save_file, ec) == 0) return {};
