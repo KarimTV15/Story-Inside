@@ -39,6 +39,7 @@
 #include "text_speed.h"
 #include "save_trace.h"   /* BISR 0.2.10 */
 #include "game_guards.h"  /* BISR 0.3.1 */
+#include "diag.h"         /* BISR 0.3.2: structured diagnostics */
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -167,6 +168,12 @@ static void unmapped(const char *op, uint32_t a) {
         return;
     }
     HLE(FEHLT, "Zugriff auf nicht nachgebildeten Speicher");
+    diag_hw.unmapped++;   /* BISR 0.3.2 */
+    if (unmapped_count < 15) {
+        diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_MEM, DIAG_SEV_WARN, "MEM_UNMAPPED_ACCESS",
+                   "access=%s address=0x%08x function=%s", op, a, current_fn_name());
+        if (unmapped_count < 3) diag_cpu_snapshot(DIAG_CPU_ARM9, DIAG_SUB_MEM, "unmapped memory access");
+    }
     if (unmapped_count++ < 15) fprintf(stderr, "  [mem] %s ungemappt 0x%08x (in %s)\n", op, a, current_fn_name());
 }
 
@@ -240,6 +247,10 @@ static void dma_run(int ch) {
         for (int i = 0; i < nshown; i++) if (shown[i] == cnt) seen = 1;
         if (!seen && nshown < 8) {
             shown[nshown++] = cnt;
+            diag_hw.dma_unsupported++;   /* BISR 0.3.2 */
+            diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_DMA, DIAG_SEV_WARN, "DMA_MODE_UNSUPPORTED",
+                       "channel=%d trigger=%u cnt=0x%08x src=0x%08x dst=0x%08x", ch, timing, cnt,
+                       io32(0xb0 + (uint32_t)ch * 12), io32(0xb4 + (uint32_t)ch * 12));
             fprintf(stderr, "  [dma] channel %d start mode %u is not emulated (CNT %08x, SRC %08x, DST %08x)\n", ch, timing,
                     cnt, io32(0xb0 + (uint32_t)ch * 12), io32(0xb4 + (uint32_t)ch * 12));
         }
@@ -268,6 +279,27 @@ static void dma_copy(int ch) {
     int w32 = (cnt >> 26) & 1;
     int dctl = (cnt >> 21) & 3, sctl = (cnt >> 23) & 3;
     int step = w32 ? 4 : 2;
+    {   /* BISR 0.3.2: DMA diagnostics */
+        static const char *const trig[8] = { "immediate", "vblank", "hblank", "display_start", "main_display",
+                                             "card", "gba_slot", "gx_fifo" };
+        uint32_t t = (cnt >> 27) & 7;
+        diag_hw.dma_transfers++;
+        if (t == 0) diag_hw.dma_immediate++;
+        else if (t == 1) diag_hw.dma_vblank++;
+        else if (t == 2) diag_hw.dma_hblank++;
+        else if (t == 3) diag_hw.dma_display++;
+        else if (t == 7) diag_hw.dma_gxfifo++;
+        int bad_src = !ptr(src) && (src >> 24) != 0x04, bad_dst = !ptr(dst) && (dst >> 24) != 0x04;
+        if (bad_src || bad_dst || n == 0x200000)
+            DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_DMA, DIAG_SEV_WARN, "DMA_SUSPICIOUS",
+                         "channel=%d src=0x%08x dst=0x%08x count=%u width=%d trigger=%s cnt=0x%08x reason=%s function=%s",
+                         ch, src, dst, n, step * 8, trig[t], cnt,
+                         bad_src ? "source_unmapped" : bad_dst ? "destination_unmapped" : "maximum_count", current_fn_name());
+        if (DIAG_ON(DIAG_TRACE) && t != 2 && t != 3)
+            diag_event(DIAG_TRACE, DIAG_CPU_ARM9, DIAG_SUB_DMA, DIAG_SEV_TRACE, "DMA_TRANSFER",
+                       "channel=%d src=0x%08x dst=0x%08x count=%u width=%d trigger=%s line=%d", ch, src, dst, n, step * 8,
+                       trig[t], cur_line);
+    }
     for (uint32_t i = 0; i < n; i++) {
         if (w32) wr32(dst, rd32(src)); else wr16(dst, rd16(src));
         if (sctl == 0) src += step; else if (sctl == 1) src -= step;
@@ -277,6 +309,7 @@ static void dma_copy(int ch) {
     dma_count++;
     if (cnt & 0x40000000u) {   /* Bit 30: Interrupt am Ende (IF Bit 8 + Kanal) */
         HLE(ORIGINAL, "DMA-Ende-Interrupt");
+        diag_hw.dma_end_irq++;
         irq_pending_extra |= 1u << (8 + ch);
     }
     /* Repeat (Bit 25) bei VBlank-DMA: bleibt aktiv, startet beim nächsten VBlank erneut.
@@ -457,6 +490,8 @@ static void io_write_inner(uint32_t a, uint32_t v, int size) {
     io_count(a, 1);
     if (a >= 0x04100000u) return;
     uint32_t off = a & 0x1fff;
+    if (off == 0x180 && DIAG_ON(DIAG_TRACE))   /* BISR 0.3.2 */
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM9, DIAG_SUB_IPC, DIAG_SEV_TRACE, "IPC_SYNC_WRITE", "value=0x%04x", io16(0x180));
     if (off == 0x188) {
         static int shown;
         HLE(ORIGINAL, "IPC-FIFO-Senden an den ARM7-Ersatz");
@@ -516,6 +551,18 @@ static void io_write_inner(uint32_t a, uint32_t v, int size) {
     }
     /* VRAMCNT A-G (0x240-0x246), H/I (0x248/0x249); 0x247 ist WRAMCNT */
     for (uint32_t k = off & ~(uint32_t)(size - 1); k < (off & ~(uint32_t)(size - 1)) + (uint32_t)size; k++) {
+        if ((k >= 0x240 && k <= 0x246) || k == 0x248 || k == 0x249) {   /* BISR 0.3.2 */
+            static uint8_t last_cnt[10];
+            int bank = k <= 0x246 ? (int)(k - 0x240) : (int)(k - 0x248 + 7);
+            if (io[k] != last_cnt[bank]) {
+                diag_gfx.vram_bank_changes++;
+                if (DIAG_ON(DIAG_DETAILED))
+                    diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_VRAM, DIAG_SEV_INFO, "VRAM_BANK_CHANGE",
+                               "bank=%c from=0x%02x to=0x%02x enabled=%u mst=%u offset=%u function=%s", 'A' + bank,
+                               last_cnt[bank], io[k], io[k] >> 7, io[k] & 7, (io[k] >> 3) & 3, current_fn_name());
+                last_cnt[bank] = io[k];
+            }
+        }
         if (k >= 0x240 && k <= 0x246) { vram_set_cnt((int)(k - 0x240), io[k]); HLE(ORIGINAL, "VRAM-Baenke zuordnen (VRAMCNT)"); }
         if (k == 0x248 || k == 0x249) { vram_set_cnt((int)(k - 0x248 + 7), io[k]); HLE(ORIGINAL, "VRAM-Baenke zuordnen (VRAMCNT)"); }
     }
@@ -602,7 +649,7 @@ static void prof_sample(void);   /* Stichprobe: wo verbraucht das Spiel seine Zu
         if ((mem_accesses & 0xffff) == 0) prof_sample(); \
         if ((mem_accesses & TICK_MASK) == 0) { tick_pending = 1; ev_stamp++; } \
         if (card_countdown && !--card_countdown) { card_fire(); ev_stamp++; } \
-        if (arm7_card_countdown && !--arm7_card_countdown) { arm7_card_reply_release(); ev_stamp++; } \
+        if (arm7_card_countdown && !--arm7_card_countdown) { arm7_card_reply_release_reason("countdown"); ev_stamp++; } \
     } while (0)
 
 /* Interrupts auch in engen Warteschleifen ohne Funktionsaufruf: Steht etwas an,
@@ -964,14 +1011,33 @@ static int irq_force;
  * VBlank there skipped clBtlSys::onVBlank for that frame. */
 static uint32_t irq_deferred;      /* subset of irq_pending_extra that is already set in IF */
 static uint64_t irq_deferred_delivered;
+static uint64_t irq_latched_us[32];   /* BISR 0.3.2: when a masked interrupt was latched */
+static int irq_ctz(uint32_t b) { int i = 0; while (i < 31 && !(b >> i & 1)) i++; return i; }
 static int raise_irq(CPU *c, uint32_t bits) {
     set_io32(0x214, io32(0x214) | bits);
+    diag_hw.irq_raised++;
     uint32_t masked = bits & ~io32(0x210);
-    if (masked) { irq_pending_extra |= masked; irq_deferred |= masked; }
+    if (masked) {
+        uint32_t fresh = masked & ~irq_deferred;
+        irq_pending_extra |= masked; irq_deferred |= masked;
+        if (fresh) {   /* BISR 0.3.2 */
+            diag_hw.irq_masked_latched++;
+            if (fresh & 1) diag_hw.irq_vblank_while_masked++;
+            for (uint32_t b = fresh; b; b &= b - 1) irq_latched_us[irq_ctz(b)] = diag_now_us();
+            if (DIAG_ON(DIAG_DETAILED))
+                diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_IRQ, DIAG_SEV_INFO, "IRQ_LATCHED_WHILE_MASKED",
+                           "bits=0x%06x ie=0x%06x if=0x%06x ime=%u line=%d function=%s", fresh, io32(0x210), io32(0x214),
+                           io32(0x208) & 1, cur_line, current_fn_name());
+        }
+    }
     if (in_irq || !(io32(0x208) & 1) || !(io32(0x210) & bits)) return 0;
     if ((c->cpsr_ctrl & 0x80) && !irq_force) return 0;   /* I-Bit: Interrupts gesperrt */
     platform_inhibit_irq++;
     uint32_t handler = rd32(IRQ_HANDLER_PTR);
+    diag_hw.irq_delivered++;
+    if (DIAG_ON(DIAG_TRACE))
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM9, DIAG_SUB_IRQ, DIAG_SEV_TRACE, "IRQ_DELIVER",
+                   "bits=0x%06x ie=0x%06x if=0x%06x line=%d handler=0x%08x", bits, io32(0x210), io32(0x214), cur_line, handler);
     if (handler) sched_irq(c, bits, irq_entry, (void *)(uintptr_t)handler);
     platform_inhibit_irq--;
     return 1;
@@ -985,12 +1051,23 @@ static int deliver_pending(CPU *c) {
     /* BISR 0.3.1: latched interrupts the game acknowledged in IF while masked are gone */
     uint32_t acked = irq_deferred & ~io32(0x214);
     irq_pending_extra &= ~acked; irq_deferred &= ~acked;
+    for (uint32_t b = acked; b; b &= b - 1) diag_hw.irq_acked_while_masked++;   /* BISR 0.3.2 */
+    if (acked && DIAG_ON(DIAG_DETAILED))
+        diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_IRQ, DIAG_SEV_INFO, "IRQ_ACKED_WHILE_MASKED", "bits=0x%06x", acked);
     uint32_t bits = (arm7_recv_empty() ? 0 : IRQ_IPC_RECV) | irq_pending_extra;
     bits &= io32(0x210);
     if (!bits) return 0;
+    if (bits & IRQ_IPC_RECV) diag_hw.ipc_irq++;
     if (bits & irq_deferred) {
         irq_deferred_delivered++;
+        diag_hw.irq_late_delivered++;
         HLE(ORIGINAL, "Interrupt nach Freigabe in IE nachgeliefert (stand in IF)");
+        if (DIAG_ON(DIAG_DETAILED)) {
+            uint32_t late = bits & irq_deferred;
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_IRQ, DIAG_SEV_INFO, "IRQ_DELIVERED_AFTER_ENABLE",
+                       "bits=0x%06x waited_us=%llu ie=0x%06x line=%d", late,
+                       (unsigned long long)(diag_now_us() - irq_latched_us[irq_ctz(late)]), io32(0x210), cur_line);
+        }
     }
     irq_deferred &= ~bits;
     irq_pending_extra &= ~bits;
@@ -1061,7 +1138,7 @@ static void dump_frame(const char *tag) {
 void platform_idle(CPU *c) {
     irq_force = 1;
     HLE(SIMULIERT, "Leerlauf in OS_SelectThread: Interrupt trotz gesperrtem I-Bit");
-    if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: all threads wait for it */
+    if (arm7_card_reply_held()) arm7_card_reply_release_reason("idle");   /* BISR 0.3.1: all threads wait for it */
     if (card_countdown || card_fire_pending) {   /* alle warten: die Karten-Übertragung wird fertig */
         card_countdown = 0;
         card_fire();
@@ -1159,6 +1236,16 @@ static void present_frame(void) {
     platform_inhibit_irq++;
     render2d_engine(&g, a_on_top ? 0 : 1, top, 1, &missing);
     render2d_engine(&g, a_on_top ? 1 : 0, bottom, 1, &missing);
+    diag_gfx.frames_rendered++;   /* BISR 0.3.2 */
+    if (missing) {
+        static unsigned last_missing;
+        diag_gfx.render_missing++;
+        if (missing != last_missing)
+            DIAG_LIMITED(30, DIAG_DETAILED, DIAG_CPU_SYSTEM, DIAG_SUB_GFX, DIAG_SEV_WARN, "RENDER_UNSUPPORTED_LAYER",
+                         "missing_mask=0x%02x dispcnt_a=0x%08x dispcnt_b=0x%08x frame=%llu", missing, io32(0x000),
+                         io32(0x1000), (unsigned long long)frames);
+        last_missing = missing;
+    }
     frontend_set_main_screen(a_on_top);   /* BISR: immersive 16:9 follows the main engine */
     {   /* BISR 0.2.9: save file status in the window (errors stay until a write succeeds) */
         static unsigned seen_serial;
@@ -1190,13 +1277,69 @@ static void present_frame(void) {
 }
 #endif
 
+/* ---------------------------------------------------------------- BISR 0.3.2: diagnostics glue */
+
+/* DS threads as small numbers in the order they first run (T:01, T:02 ...): the SDK thread
+ * structure's address is in the THREAD_SEEN event. */
+static int diag_thread_id(void) {
+    static uint32_t keys[64];
+    static int n;
+    if (!sched_active) return -1;
+    uint32_t k = sched_current();
+    for (int i = 0; i < n; i++) if (keys[i] == k) return i + 1;
+    if (n >= 64) return 99;
+    keys[n++] = k;
+    diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_CPU, DIAG_SEV_INFO, "THREAD_SEEN", "thread=%d key=0x%08x", n, k);
+    return n;
+}
+
+/* compact ARM9 state: the recompiled code has no program counter; "fn" is the function entered last */
+static void diag_cpu_state(char *b, unsigned size) {
+    const CPU *c = &cpu;
+    uint32_t cpsr = (c->n << 31) | (c->z << 30) | (c->cf << 29) | (c->v << 28) | c->cpsr_ctrl;
+    snprintf(b, size, "fn=0x%08x(%s) sp=0x%08x lr=0x%08x cpsr=0x%08x r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x "
+             "r4=0x%08x r12=0x%08x in_irq=%d", ring_last(), current_fn_name(), c->r[13], c->r[14], cpsr, c->r[0],
+             c->r[1], c->r[2], c->r[3], c->r[4], c->r[12], in_irq);
+}
+
+static void diag_game_state(char *b, unsigned size) {
+    char fns_txt[200] = "";
+    size_t o = 0;
+    for (int i = 6; i >= 1 && o < sizeof fns_txt - 40; i--)
+        o += (size_t)snprintf(fns_txt + o, sizeof fns_txt - o, "%s%s", i == 6 ? "" : " > ", fn_name(ring[(ring_pos - (unsigned)i) & 63]));
+    snprintf(b, size, "frame %llu, line %d, battle %s, last functions: %s", (unsigned long long)frames, cur_line,
+             diag_battle_current() ? "yes" : "no", fns_txt);
+}
+
+static void diag_vblank_tick(void) {
+    static uint64_t last_us;
+    uint64_t now = diag_now_us();
+    if (last_us) diag_frame_time((double)(now - last_us) / 1000.0);
+    last_us = now;
+    diag_hw.vblanks++;
+    diag_heartbeat();
+    static uint32_t last_mode[2] = { 0xffffffffu, 0xffffffffu };
+    for (int e = 0; e < 2; e++) {   /* BG mode, 3D, display mode, OBJ mapping */
+        uint32_t m = io32(e ? 0x1000u : 0u) & 0x0003001fu;
+        if (m != last_mode[e]) {
+            if (last_mode[e] != 0xffffffffu) diag_gfx.bg_mode_changes++;
+            if (DIAG_ON(DIAG_DETAILED))
+                diag_event(DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_GFX, DIAG_SEV_INFO, "DISPLAY_MODE_CHANGE",
+                           "engine=%c bg_mode=%u bg0_3d=%u display_mode=%u dispcnt=0x%08x frame=%llu", e ? 'B' : 'A',
+                           m & 7, (m >> 3) & 1, (m >> 16) & 3, io32(e ? 0x1000u : 0u), (unsigned long long)frames);
+            last_mode[e] = m;
+        }
+    }
+}
+
 static void vblank(CPU *c) {
 #ifdef PLATFORM_SDL
     if (present_pending) present_frame();   /* BISR 0.2.9: the game waited for VBlank before line 0 */
 #endif
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
-    if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: at the latest after a frame */
+    diag_vblank_tick();   /* BISR 0.3.2: frame time, display mode, hang watchdog */
+    if (arm7_card_reply_held()) arm7_card_reply_release_reason("vblank");   /* BISR 0.3.1: at the latest after a frame */
     arm7_save_vblank();   /* BISR 0.2.7: Spielstand kurz nach dem Schreiben sichern (nur mit --save) */
     {   /* Fehlersuche: BIS_PROFILE_FROM=frame zählt "Häufigste" erst ab diesem Frame */
         static long long prof_from = -2;
@@ -1379,7 +1522,7 @@ void rc_mcr(CPU *c, int a, int b, int d, int e, uint32_t v) {
          * (~0,1 ms je Block) und ihr Interrupt weckt den Prozessor. Ohne das zählte der
          * Countdown im Halt nicht weiter und jeder Block kostete einen Frame. */
         if (card_countdown || card_fire_pending) { card_countdown = 0; card_fire(); }
-        if (arm7_card_reply_held()) arm7_card_reply_release();   /* BISR 0.3.1: likewise the ARM7 card reply */
+        if (arm7_card_reply_held()) arm7_card_reply_release_reason("halt");   /* BISR 0.3.1: likewise the ARM7 card reply */
         /* Steht schon ein Interrupt an (z. B. ARM7-Antwort), weckt der den
          * Prozessor sofort; sonst vergeht ein Frame. */
         if (!deliver_pending(c)) { if (halt_to_vcount()) deliver_pending(c); else vblank(c); }
@@ -1667,6 +1810,10 @@ static int take_options(int argc, char **argv) {
                 if (!strcmp(a, map[k][0]) && i + 1 < argc) { set_option_env(map[k][1], argv[++i]); hit = 1; break; }
             if (hit) continue;
         }
+        /* BISR 0.3.2: diagnostics (diag.c) */
+        if (!strcmp(a, "--log-level") && i + 1 < argc) { set_option_env("BIS_LOG_LEVEL", argv[++i]); continue; }
+        if (!strcmp(a, "--log-dir") && i + 1 < argc) { set_option_env("BIS_LOG_DIR", argv[++i]); continue; }
+        if (!strcmp(a, "--log-max-mb") && i + 1 < argc) { set_option_env("BIS_LOG_MAX_MB", argv[++i]); continue; }
         if (!strcmp(a, "--no-save")) { no_save = 1; continue; }
         if (!strcmp(a, "--rom") && i + 1 < argc) { rom_override = argv[++i]; continue; }
         if (!strcmp(a, "--language") && i + 1 < argc) { language_opt = arm7_spi_language_code(argv[++i]); continue; }
@@ -1678,7 +1825,6 @@ static int take_options(int argc, char **argv) {
 
 /* BISR 0.3.0: crash report (bisr_install_crash_handler): where the game was, and its save */
 static void crash_report(const char *what) {
-    (void)what;
     fprintf(stderr, "BISR CRASH: last functions (newest last):");
     for (int i = 16; i >= 1; i--) fprintf(stderr, "%s%s", i % 4 == 0 ? "\n   " : " ", fn_name(ring[(ring_pos - i) & 63]));
     fprintf(stderr, "\nBISR CRASH: frame %llu; writing the save if the game changed it\n", (unsigned long long)frames);
@@ -1686,12 +1832,77 @@ static void crash_report(const char *what) {
     arm7_flush_save();   /* atomic and read back: a crash never leaves a half-written file */
     save_trace_summary();   /* BISR 0.2.10 */
     fflush(stderr);
+    arm7_diag_final();
+    diag_crash(what);   /* BISR 0.3.2: crash_report.log/.json with the last 2000 events */
+}
+
+/* BISR 0.3.2: the options of this run for the log headers (paths are not kept) */
+static char diag_settings[600];
+static void diag_note_settings(int argc, char **argv) {
+    size_t o = 0;
+    for (int i = 2; i < argc && o + 64 < sizeof diag_settings; i++) {
+        const char *a = argv[i];
+        if (strncmp(a, "--", 2) != 0) continue;
+        int path = !strcmp(a, "--rom") || !strcmp(a, "--save") || !strcmp(a, "--log-dir");
+        int value = i + 1 < argc && strncmp(argv[i + 1], "--", 2) != 0;
+        o += (size_t)snprintf(diag_settings + o, sizeof diag_settings - o, "%s%s%s%.40s", o ? " " : "", a,
+                              value ? " " : "", value ? (path ? "<path>" : argv[i + 1]) : "");
+        if (value) i++;
+    }
+    const char *env[] = { "BIS_CARD_REPLY_DELAY", "BIS_PRESENT", "BIS_NOSPIN" };
+    for (unsigned k = 0; k < sizeof env / sizeof env[0]; k++)
+        if (getenv(env[k]) && o + 64 < sizeof diag_settings)
+            o += (size_t)snprintf(diag_settings + o, sizeof diag_settings - o, " %s=%.20s", env[k], getenv(env[k]));
+}
+
+static void diag_start(const char *dir, const char *rom_path) {
+    DiagLevel level = DIAG_NORMAL;
+    const char *lv = getenv("BIS_LOG_LEVEL");
+    if (lv && *lv && !diag_parse_level(lv, &level))
+        fprintf(stderr, "  [diag] unknown log level \"%s\" (normal, detailed or trace): using normal\n", lv);
+    static char log_dir[1100];
+    const char *d = getenv("BIS_LOG_DIR");
+    if (!d || !*d) d = getenv("BISR_CRASH_DIR");   /* BISR.exe: next to game.log */
+#ifdef PLATFORM_SDL
+    if (!d || !*d) { snprintf(log_dir, sizeof log_dir, "%s/../../logs", dir); d = log_dir; }
+#endif
+    if (d != log_dir && d) snprintf(log_dir, sizeof log_dir, "%s", d);
+    char game[96] = "?", region[16] = "?";
+    const uint8_t *h = card_rom();
+    if (h) {   /* game code and title from the ROM header (not game data) */
+        char code[5] = { 0 }, title[13] = { 0 };
+        for (int i = 0; i < 4; i++) code[i] = (h[0x0c + i] >= 0x20 && h[0x0c + i] < 0x7f) ? (char)h[0x0c + i] : '?';
+        for (int i = 0; i < 12; i++) title[i] = (h[i] >= 0x20 && h[i] < 0x7f) ? (char)h[i] : 0;
+        snprintf(game, sizeof game, "%s (%s)", title, code);
+        snprintf(region, sizeof region, "%s", code[3] == 'E' ? "USA" : code[3] == 'P' ? "EUR" : code[3] == 'J' ? "JPN" : code[3] == 'K' ? "KOR" : "?");
+    }
+    (void)rom_path;
+    DiagConfig cfg = { 0 };
+    cfg.log_dir = d && *d ? log_dir : NULL;
+    cfg.level = level;
+    cfg.version = BISR_RUNTIME_VERSION;
+    cfg.build_format = BISR_RUNTIME_BUILD_FORMAT;
+    cfg.game = game;
+    cfg.region = region;
+    cfg.settings = diag_settings;
+    cfg.game_log_is_stderr = getenv("BISR_GAME_LOG_STDERR") != NULL;   /* BISR.exe writes stderr to logs/game.log */
+    cfg.echo_stderr = 1;
+    cfg.max_file_bytes = getenv("BIS_LOG_MAX_MB") ? strtoull(getenv("BIS_LOG_MAX_MB"), NULL, 0) << 20 : 0;
+    if (getenv("BIS_SLOW_MS")) diag_set_slow_threshold_ms(atof(getenv("BIS_SLOW_MS")));
+    diag_set_thread_provider(diag_thread_id);
+    diag_set_cpu_provider(diag_cpu_state);
+    diag_set_state_provider(diag_game_state);
+    diag_init(&cfg);
+    diag_start_watchdog(getenv("BIS_HANG_SECONDS") ? (unsigned)atoi(getenv("BIS_HANG_SECONDS")) : 15u);
+    fprintf(stderr, "  [diag] log level %s, logs in %s\n", diag_level_name(level), cfg.log_dir ? "the log folder" : "memory only");
 }
 
 int main(int argc, char **argv) {
+    uint64_t t_main = diag_now_us();   /* BISR 0.3.2 */
     bisr_utf8_args(&argc, &argv);   /* BISR: Windows paths outside the ANSI code page */
     bisr_install_crash_handler(crash_report);   /* BISR 0.3.0 */
     restart_remember_args(argc, argv);   /* BISR: für den Soft-Reset */
+    diag_note_settings(argc, argv);   /* BISR 0.3.2 */
     argc = take_options(argc, argv);
     dbg_div = getenv("BIS_DIV") != NULL;
     dbg_dmalog = getenv("BIS_DMALOG") != NULL; dbg_cardlog = getenv("BIS_CARDLOG") != NULL;
@@ -1742,7 +1953,9 @@ int main(int argc, char **argv) {
     if (argc <= 2) frame_limit = 0;
     if (argc <= 3) mem_budget = UINT64_MAX;
     dump_every = 0;
+    uint64_t t_fe = diag_now_us();
     if (!frontend_init()) return 3;
+    diag_perf.render_init_ms = (double)(diag_now_us() - t_fe) / 1000.0;   /* BISR 0.3.2: window, renderer, audio */
     {   /* BISR 0.2.9 */
         const char *pm = getenv("BIS_PRESENT");
         present_mode_vblank = pm && !strcmp(pm, "vblank");
@@ -1777,10 +1990,15 @@ int main(int argc, char **argv) {
     if (!rom_override) rom_override = getenv("BIS_ROM");
     if (rom_override) snprintf(rom_path, sizeof rom_path, "%s", rom_override);
     else snprintf(rom_path, sizeof rom_path, "%s/../../orig/baserom.nds", dir);
+    uint64_t t_rom = diag_now_us();
     if (!card_load_rom(rom_path)) {
         fprintf(stderr, "BISR: cannot read the ROM %s (pass it with --rom <file.nds>)\n", rom_path);
         return 4;
     }
+    diag_perf.rom_load_ms = (double)(diag_now_us() - t_rom) / 1000.0;
+    diag_start(dir, rom_path);   /* BISR 0.3.2 */
+    diag_timed_op("rom_load", diag_perf.rom_load_ms);
+    if (diag_perf.render_init_ms > 0) diag_timed_op("render_audio_init", diag_perf.render_init_ms);
     for (uint32_t i = 0; i < 0x170; i++) wr8(0x027ffe00u + i, card_rom()[i]);
     wr32(0x027ff800u, card_chip_id());
     wr32(0x027ffc00u, card_chip_id());
@@ -1815,6 +2033,8 @@ int main(int argc, char **argv) {
      * OS_SaveContext an seine SDK-Thread-Struktur. */
     snprintf(frames_dir, sizeof frames_dir, "%s/../../build/frames", dir);
     hostprof_start();   /* Fehlersuche: BIS_HOSTPROF=datei (Rechenzeit auf dem PC) */
+    diag_perf.init_ms = (double)(diag_now_us() - t_main) / 1000.0;   /* BISR 0.3.2 */
+    diag_timed_op("runtime_start", diag_perf.init_ms);
     sched_run(&cpu, BOOT_THREAD_KEY, boot_entry, NULL);
     hostprof_stop();
 #ifdef PLATFORM_SDL
@@ -1831,6 +2051,25 @@ int main(int argc, char **argv) {
      * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
     int save_ok = arm7_flush_save_final();
     save_trace_summary();   /* BISR 0.2.10: game save calls, card commands, file, verdict */
+    {   /* BISR 0.3.2: final state for the diagnostic summary */
+        arm7_diag_final();
+        for (int ch = 0; ch < 4; ch++) {   /* enabled one-shot transfers that never ran */
+            uint32_t cnt = io32(0xb0 + (uint32_t)ch * 12 + 8);
+            uint32_t t = (cnt >> 27) & 7;
+            if ((cnt & 0x80000000u) && !((t == 1 || t == 2 || t == 3) && (cnt >> 25 & 1))) {
+                diag_hw.dma_never_completed++;
+                diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_DMA, DIAG_SEV_WARN, "DMA_NEVER_COMPLETED",
+                           "channel=%d cnt=0x%08x trigger=%u src=0x%08x dst=0x%08x", ch, cnt, t,
+                           io32(0xb0 + (uint32_t)ch * 12), io32(0xb4 + (uint32_t)ch * 12));
+            }
+        }
+        if (bisr_guard_skipped())
+            diag_warning("Battle texture guard fired: invalid texture transfers were skipped (see battle.log/graphics.log)");
+        if (!save_ok) diag_warning("The newest save could not be written to the save file");
+        char why[160];
+        snprintf(why, sizeof why, "%s (%s)", reset_requested ? "soft reset" : "normal exit", stop_reason);
+        diag_shutdown(why);
+    }
     if (!save_ok) {
         const char *msg = "";
         arm7_save_status(&msg, NULL);

@@ -71,6 +71,13 @@ std::string stamp() {
     return b;
 }
 
+// BISR 0.3.2: an environment variable as UTF-8 ("" if not set)
+std::string env_utf8(const wchar_t* name) {
+    wchar_t buf[1024];
+    const DWORD n = GetEnvironmentVariableW(name, buf, 1024);
+    return n > 0 && n < 1024 ? narrow(std::wstring_view(buf, n)) : std::string();
+}
+
 std::string size_text(std::uint64_t n) {
     char b[64];
     std::snprintf(b, sizeof b, "%llu bytes (%.1f MiB)", static_cast<unsigned long long>(n),
@@ -136,7 +143,7 @@ enum : UINT {
 
 enum : int {
     ID_SELECT = 100, ID_BUILD, ID_PLAY, ID_CANCEL, ID_LOG, ID_SELECT2, ID_SAVES, ID_DATA, ID_LOGS, ID_PROGRAM,
-    ID_LICENSES, ID_WEBSITE, ID_TOOLS,
+    ID_LICENSES, ID_WEBSITE, ID_TOOLS, ID_EXPORT,   // BISR 0.3.2: ID_EXPORT (diagnostic report)
     ID_SETTINGS_COMBO = 400,
     ID_LOG_FOLDER = 500,
     ID_NAV = 600,
@@ -194,6 +201,7 @@ struct App {
     std::array<HWND, P_COUNT> page_note{};
     HWND controls_title{}, controls_text{}, folders_title{};
     std::vector<HWND> folder_buttons;
+    std::string cli_log_level;   // BISR 0.3.2: BISR.exe --log-level X (for every game start)
     // about
     HWND about_version{}, about_text{}, about_paths{};
     std::vector<HWND> about_buttons;
@@ -1527,14 +1535,22 @@ void play() {
     }
     fs::create_directories(g.paths.logs(), ec);
     const auto log_path = g.paths.logs() / "game.log";
+    // BISR 0.3.2: keep the output of the previous run as game.prev.log (not after a soft reset)
+    if (!g.game_running_since_reset && fs::exists(log_path, ec))
+        MoveFileExW(log_path.c_str(), (g.paths.logs() / "game.prev.log").c_str(), MOVEFILE_REPLACE_EXISTING);
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE out = CreateFileW(log_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, &sa,
                              g.game_running_since_reset ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    const auto args = play_command_args(g.build_state, g.rom_path, save, g.settings);
+    // BISR 0.3.2: diagnostic level: BISR.exe --log-level > BIS_LOG_LEVEL > the setting
+    Settings run_settings = g.settings;
+    run_settings.set("log_level", effective_log_level(g.cli_log_level, env_utf8(L"BIS_LOG_LEVEL"), g.settings));
+    const auto args = play_command_args(g.build_state, g.rom_path, save, run_settings);
     // Soft reset in the game: it exits with 75 and BISR starts it again (see on_game_done).
     // BISR 0.3.0: BISR_CRASH_DIR: where the game writes a minidump if it crashes (next to game.log)
     const std::wstring env = std::wstring(L"BISR_RESTART_EXIT=1") + L'\0' + L"BISR_CRASH_DIR=" +
-                             g.paths.logs().wstring() + L'\0';
+                             g.paths.logs().wstring() + L'\0' +
+                             // BISR 0.3.2: game.log is the game's stderr; diag.c does not open it again
+                             L"BISR_GAME_LOG_STDERR=1" + L'\0';
     HANDLE proc = start_process(g.build_state.exe, args, g.build_state.exe.parent_path(), out, nullptr, env);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!proc) {
@@ -1663,6 +1679,66 @@ void log_tools() {
     }
 }
 
+// ---------------------------------------------------------------- diagnostic report (BISR 0.3.2)
+
+std::string os_text() {
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    OSVERSIONINFOW v{};
+    v.dwOSVersionInfoSize = sizeof v;
+    if (HMODULE nt = GetModuleHandleW(L"ntdll.dll")) {
+        auto fn = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(nt, "RtlGetVersion")));
+        if (fn && fn(&v) == 0)
+            return "Windows " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) +
+                   " build " + std::to_string(v.dwBuildNumber);
+    }
+    return "Windows (version unknown)";
+}
+
+std::string arch_text() {
+    SYSTEM_INFO si{};
+    GetNativeSystemInfo(&si);
+    switch (si.wProcessorArchitecture) {
+    case PROCESSOR_ARCHITECTURE_AMD64: return "x64";
+    case PROCESSOR_ARCHITECTURE_INTEL: return "x86";
+#ifdef PROCESSOR_ARCHITECTURE_ARM64
+    case PROCESSOR_ARCHITECTURE_ARM64: return "arm64";
+#endif
+    default: return "unknown (" + std::to_string(si.wProcessorArchitecture) + ")";
+    }
+}
+
+void export_report() {
+    ReportInfo info;
+    info.os = os_text();
+    info.cpu_arch = arch_text();
+    info.log_level = effective_log_level(g.cli_log_level, env_utf8(L"BIS_LOG_LEVEL"), g.settings);
+    if (g.rom && g.rom->header) {
+        info.game = g.rom->header->title + " (" + g.rom->header->game_code + ")";
+        if (g.rom->id.profile) info.game += ", profile " + std::string(g.rom->id.profile->id);
+        info.rom_sha1 = g.rom->sha1;
+        if (g.rom->id.profile) info.save_file = g.paths.save_file(g.rom->id.profile->id);
+    } else {
+        info.game = "no ROM selected";
+    }
+    if (!g.work.empty()) info.build_info = g.work / "bisr_build.json";
+    // Never in the report: the user's name, home folder, ROM folder, data and program folders
+    const PrivacyWords privacy = make_privacy_words(g.paths, fs::path(widen(env_utf8(L"USERPROFILE"))),
+                                                    env_utf8(L"USERNAME"),
+                                                    g.rom_path.empty() ? fs::path() : g.rom_path.parent_path());
+    const fs::path out = g.paths.data / ("BISR-diagnostic-" + stamp() + ".zip");
+    const ReportResult r = export_diagnostic_report(g.paths, info, out, privacy);
+    if (!r.ok) {
+        log_line("Diagnostic report failed: " + r.error);
+        set_status("Could not export the diagnostic report: " + r.error);
+        return;
+    }
+    log_line("Diagnostic report: " + path_utf8(out) + " (" + std::to_string(r.files.size()) + " files)");
+    set_status("Diagnostic report saved as " + path_utf8(out.filename()) +
+               ". It contains no ROM data, no save data and no personal folder names.");
+    const std::wstring sel = L"/select,\"" + out.wstring() + L"\"";
+    ShellExecuteW(g.wnd, L"open", L"explorer.exe", sel.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 void start_build();
 void cancel_build();
 void play();
@@ -1689,6 +1765,7 @@ void on_command(int id, int code) {
     case ID_PROGRAM: open_folder(g.paths.install); break;
     case ID_LICENSES: open_folder(g.paths.install / "licenses"); break;
     case ID_TOOLS: log_tools(); show_log_window(); break;
+    case ID_EXPORT: export_report(); break;
     case ID_WEBSITE:
         ShellExecuteW(g.wnd, L"open", L"https://github.com/KarimTV15/Story-Inside", nullptr, nullptr, SW_SHOWNORMAL);
         break;
@@ -1747,7 +1824,8 @@ void create_page_controls() {
     g.folder_buttons = {add_button(P_ADVANCED, "DATA FOLDER", ID_DATA, B_OUTLINE),
                         add_button(P_ADVANCED, "LOGS FOLDER", ID_LOGS, B_OUTLINE),
                         add_button(P_ADVANCED, "SHOW LOG", ID_LOG, B_OUTLINE),
-                        add_button(P_ADVANCED, "CHECK BUILD TOOLS", ID_TOOLS, B_OUTLINE)};
+                        add_button(P_ADVANCED, "CHECK BUILD TOOLS", ID_TOOLS, B_OUTLINE),
+                        add_button(P_ADVANCED, "EXPORT DIAGNOSTIC REPORT", ID_EXPORT, B_OUTLINE)};
     // about
     g.about_version = add_label(P_ABOUT, "Version " + std::string(kVersion), F_H2);
     g.about_text = add_label(
@@ -1983,6 +2061,24 @@ int fetch_toolchain_cli(const Paths& paths) {
     return err.empty() ? 0 : 1;
 }
 
+// BISR 0.3.2: "BISR.exe --diagnostic-snapshot": writes the request file the running game polls for
+// (once a second); the game then writes logs\diagnostic_snapshot.log. Exit 0 = request written.
+int snapshot_cli(const Paths& paths) {
+    const fs::path req = snapshot_request_file(paths);
+    std::error_code ec;
+    fs::create_directories(req.parent_path(), ec);
+    write_text(req, "snapshot\n");
+    const bool ok = fs::exists(req, ec);
+    const std::string out = ok ? "Snapshot requested. If the game is running, it writes logs\\diagnostic_snapshot.log "
+                                 "within a few seconds.\n"
+                               : "Could not write the snapshot request in the logs folder.\n";
+    AttachConsole(ATTACH_PARENT_PROCESS);
+    HANDLE so = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD written = 0;
+    if (so && so != INVALID_HANDLE_VALUE) WriteFile(so, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
+    return ok ? 0 : 1;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
@@ -1999,6 +2095,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         if (a == L"--selftest") return selftest(g.paths, false);
         if (a == L"--selftest-full") return selftest(g.paths, true);
         if (a == L"--fetch-toolchain") return fetch_toolchain_cli(g.paths);
+        // BISR 0.3.2: "--diagnostic-snapshot": asks the running game for a hang snapshot
+        if (a == L"--diagnostic-snapshot") return snapshot_cli(g.paths);
+        // BISR 0.3.2: "--log-level normal|detailed|trace" for the games started from this window
+        if (a == L"--log-level" && i + 1 < argc) {
+            const std::string lv = narrow(argv[++i]);
+            if (valid_log_level(lv)) g.cli_log_level = lv;
+            continue;
+        }
         // BISR 0.2.6 "--settings-page N" (0 = first settings page); 0.2.8 "--page <name>"
         if (a == L"--settings-page" && i + 1 < argc) { start_page = static_cast<int>(P_DISPLAY) + _wtoi(argv[++i]); continue; }
         if (a == L"--page" && i + 1 < argc) {

@@ -27,6 +27,15 @@ void rc_orig_func_02017ba4(CPU *c);
 void rc_orig_func_02017bec(CPU *c);
 void rc_orig_func_0201fc40(CPU *c);   /* BISR 0.3.1: game_guards.c */
 void rc_orig_func_0201fc98(CPU *c);
+/* BISR 0.3.2: battle_trace.c, game_guards.c */
+void rc_orig_func_0201f708(CPU *c);
+void rc_orig_func_0201fb68(CPU *c);
+void rc_orig_func_ov008_02063b00(CPU *c);
+void rc_orig_func_ov008_02063d58(CPU *c);
+void rc_orig_func_ov008_020640a0(CPU *c);
+void rc_orig_func_ov008_02064198(CPU *c);
+void rc_orig_func_ov008_0206457c(CPU *c);
+void rc_orig_func_ov008_02064638(CPU *c);
 void rc_func_02019a18(CPU *c);
 void rc_func_02045cb8(CPU *c);
 void rc_func_020471dc(CPU *c);

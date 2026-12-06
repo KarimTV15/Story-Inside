@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 #include "bisr/rom/hash.h"
@@ -381,6 +382,11 @@ const std::vector<Setting>& settings_schema() {
          {{"0", "Original (DS)"}, {"1", "Smooth"}}, "Sound"},
         {"card_delay", "Accurate card timing", "Off brings back the old behaviour where a new game stays black.",
          {{"2048", "On"}, {"0", "Off"}}},
+        // BISR 0.3.2: structured diagnostics (port/recomp/runtime/diag.c, docs/DIAGNOSTICS.md)
+        {"log_level", "Diagnostic log level", "Detailed: every save step, battle state and hardware transition "
+                                              "(recommended when reporting a problem). Trace: also individual "
+                                              "commands; large logs and slower.",
+         {{"normal", "Normal"}, {"detailed", "Detailed"}, {"trace", "Trace"}}},
     };
     return s;
 }
@@ -461,6 +467,8 @@ std::vector<std::string> Settings::game_args() const {
         a.push_back(std::move(opt));
         a.push_back(get(k));
     }
+    a.emplace_back("--log-level");   // BISR 0.3.2 (build format 14)
+    a.push_back(get("log_level"));
     if (get("vsync") == "1") a.emplace_back("--vsync");
     if (get("show_fps") == "0") a.emplace_back("--hide-fps");
     if (get("swap") == "1") a.emplace_back("--swap-screens");
@@ -681,6 +689,207 @@ std::string quote_windows_arg(std::string_view arg) {
     out.append(backslashes * 2, '\\');
     out += '"';
     return out;
+}
+
+// ---------------------------------------------------------------- diagnostics (BISR 0.3.2)
+
+#ifndef BISR_GIT_COMMIT
+#define BISR_GIT_COMMIT "unknown"
+#endif
+std::string_view git_commit() { return BISR_GIT_COMMIT; }
+
+bool valid_log_level(std::string_view level) { return level == "normal" || level == "detailed" || level == "trace"; }
+
+std::string effective_log_level(std::string_view cli, std::string_view env, const Settings& s) {
+    auto lower = [](std::string_view v) {
+        std::string o(v);
+        for (auto& c : o) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return o;
+    };
+    if (valid_log_level(lower(cli))) return lower(cli);
+    if (valid_log_level(lower(env))) return lower(env);
+    return s.get("log_level");
+}
+
+fs::path snapshot_request_file(const Paths& paths) { return paths.logs() / "snapshot.request"; }
+
+namespace {
+std::string norm_for_match(std::string_view s) {
+    std::string o(s);
+    for (auto& c : o) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return o;
+}
+} // namespace
+
+PrivacyWords make_privacy_words(const Paths& paths, const fs::path& home, std::string_view user,
+                                const fs::path& rom_folder) {
+    PrivacyWords w;
+    auto add = [&](std::string text, const char* placeholder) {
+        while (text.size() > 1 && (text.back() == '\\' || text.back() == '/')) text.pop_back();
+        if (text.size() < 4 && std::string_view(placeholder) != "<USER>") return;   // never "C:\" or "/"
+        if (text.size() < 3) return;
+        w.words.emplace_back(std::move(text), placeholder);
+    };
+    if (!paths.data.empty()) add(path_utf8(paths.data), "<DATA>");
+    if (!paths.install.empty()) add(path_utf8(paths.install), "<INSTALL>");
+    if (!rom_folder.empty()) add(path_utf8(rom_folder), "<ROM_FOLDER>");
+    if (!home.empty()) add(path_utf8(home), "<HOME>");
+    if (!user.empty()) add(std::string(user), "<USER>");
+    std::stable_sort(w.words.begin(), w.words.end(),
+                     [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+    return w;
+}
+
+std::string privacy_filter(std::string_view text, const PrivacyWords& w) {
+    std::string out(text);
+    for (const auto& [word, placeholder] : w.words) {
+        const std::string key = norm_for_match(word);
+        std::string norm = norm_for_match(out);
+        std::string next;
+        next.reserve(out.size());
+        std::size_t pos = 0;
+        for (;;) {
+            const auto hit = norm.find(key, pos);
+            if (hit == std::string::npos) break;
+            next.append(out, pos, hit - pos);
+            next += placeholder;
+            pos = hit + key.size();
+        }
+        next.append(out, pos, std::string::npos);
+        out = std::move(next);
+    }
+    return out;
+}
+
+namespace {
+void put16(std::string& o, std::uint32_t v) {
+    o += static_cast<char>(v & 0xff);
+    o += static_cast<char>((v >> 8) & 0xff);
+}
+void put32(std::string& o, std::uint32_t v) {
+    put16(o, v & 0xffff);
+    put16(o, v >> 16);
+}
+std::uint32_t crc32_of(std::string_view d) {
+    rom::Crc32 c;
+    c.update({reinterpret_cast<const std::uint8_t*>(d.data()), d.size()});
+    return c.value();
+}
+} // namespace
+
+std::string zip_store(const std::vector<ZipEntry>& entries, std::uint16_t dos_time, std::uint16_t dos_date) {
+    std::string out, central;
+    for (const auto& e : entries) {
+        const auto offset = static_cast<std::uint32_t>(out.size());
+        const auto crc = crc32_of(e.data);
+        const auto size = static_cast<std::uint32_t>(e.data.size());
+        const auto nlen = static_cast<std::uint32_t>(e.name.size());
+        put32(out, 0x04034b50u);
+        put16(out, 20); put16(out, 0x0800); put16(out, 0);   // version, flags (UTF-8 name), stored
+        put16(out, dos_time); put16(out, dos_date);
+        put32(out, crc); put32(out, size); put32(out, size);
+        put16(out, nlen); put16(out, 0);
+        out += e.name;
+        out += e.data;
+        put32(central, 0x02014b50u);
+        put16(central, 20); put16(central, 20); put16(central, 0x0800); put16(central, 0);
+        put16(central, dos_time); put16(central, dos_date);
+        put32(central, crc); put32(central, size); put32(central, size);
+        put16(central, nlen); put16(central, 0); put16(central, 0);   // extra, comment
+        put16(central, 0); put16(central, 0); put32(central, 0);      // disk, internal, external attributes
+        put32(central, offset);
+        central += e.name;
+    }
+    const auto cd_offset = static_cast<std::uint32_t>(out.size());
+    out += central;
+    put32(out, 0x06054b50u);
+    put16(out, 0); put16(out, 0);
+    put16(out, static_cast<std::uint32_t>(entries.size()));
+    put16(out, static_cast<std::uint32_t>(entries.size()));
+    put32(out, static_cast<std::uint32_t>(central.size()));
+    put32(out, cd_offset);
+    put16(out, 0);
+    return out;
+}
+
+bool report_includes_log(std::string_view name) {
+    auto ends = [&](std::string_view suf) {
+        return name.size() >= suf.size() && name.substr(name.size() - suf.size()) == suf;
+    };
+    if (name.empty() || name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos)
+        return false;
+    return ends(".log") || ends(".txt") || ends(".json");
+}
+
+ReportResult export_diagnostic_report(const Paths& paths, const ReportInfo& info, const fs::path& out_zip,
+                                      const PrivacyWords& privacy, std::uintmax_t max_file_bytes) {
+    ReportResult r;
+    std::vector<ZipEntry> entries;
+    std::string text;
+    text += "BISR DIAGNOSTIC REPORT\n======================\n";
+    text += "Version:       " + std::string(kVersion) + "\n";
+    text += "Build format:  " + std::to_string(kBuildFormat) + "\n";
+    text += "Git commit:    " + std::string(git_commit()) + "\n";
+    text += "OS:            " + info.os + "\n";
+    text += "CPU:           " + info.cpu_arch + "\n";
+    text += "Log level:     " + (info.log_level.empty() ? std::string("normal") : info.log_level) + "\n";
+    text += "Game:          " + (info.game.empty() ? std::string("unknown") : info.game) + "\n";
+    if (!info.rom_sha1.empty()) text += "ROM SHA-1:     " + info.rom_sha1 + " (identifies the dump; no ROM data is included)\n";
+    text += "Package:       " + std::string(paths.portable ? "portable" : "installed") + "\n";
+    // the save: size and checksum only, never its contents
+    std::error_code ec;
+    if (!info.save_file.empty() && fs::exists(info.save_file, ec)) {
+        std::ifstream in(info.save_file, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        char crc[16];
+        std::snprintf(crc, sizeof crc, "%08X", static_cast<unsigned>(crc32_of(bytes)));
+        text += "Save file:     " + std::to_string(bytes.size()) + " bytes, CRC-32 " + crc +
+                (bytes.size() == kSaveSize ? "" : " (unexpected size)") + " (contents not included)\n";
+    } else {
+        text += "Save file:     none\n";
+    }
+    if (!info.build_info.empty() && fs::exists(info.build_info, ec)) {
+        std::ifstream in(info.build_info, std::ios::binary);
+        std::string b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto kv = parse_flat_json(b);
+        text += "Build:         BISR " + kv["bisr"] + ", format " + kv["format"] + ", release " + kv["profile"] +
+                ", verification " + kv["verification"] + ", " + kv["seconds"] + " s\n";
+    }
+    for (const auto& n : info.notes) text += "Note:          " + n + "\n";
+    text += "\nThis report contains text logs only: no ROM data, no game files, no save contents.\n"
+            "Folders of this PC are replaced by <DATA>, <INSTALL>, <ROM_FOLDER>, <HOME>; the user name by <USER>.\n";
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(paths.logs(), ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        names.push_back(path_utf8(it->path().filename()));
+    }
+    std::sort(names.begin(), names.end());
+    for (const auto& n : names) {
+        if (!report_includes_log(n)) { r.skipped.push_back(n + " (not a text log)"); continue; }
+        const auto p = paths.logs() / utf8_path(n);
+        const auto size = fs::file_size(p, ec);
+        if (ec) { r.skipped.push_back(n + " (unreadable)"); continue; }
+        if (size > max_file_bytes) { r.skipped.push_back(n + " (larger than the limit)"); continue; }
+        std::ifstream in(p, std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        entries.push_back({"logs/" + n, privacy_filter(data, privacy)});
+    }
+    text += "\nFiles:\n";
+    for (const auto& e : entries) text += "  " + e.name + " (" + std::to_string(e.data.size()) + " bytes)\n";
+    for (const auto& s : r.skipped) text += "  left out: " + s + "\n";
+    entries.insert(entries.begin(), ZipEntry{"report_info.txt", privacy_filter(text, privacy)});
+    for (const auto& e : entries) r.files.push_back(e.name);
+    const std::string zip = zip_store(entries);
+    fs::create_directories(out_zip.parent_path(), ec);
+    {
+        std::ofstream out(utf8_path(path_utf8(out_zip) + ".tmp"), std::ios::binary | std::ios::trunc);
+        out.write(zip.data(), static_cast<std::streamsize>(zip.size()));
+        if (!out) { r.error = "could not write " + path_utf8(out_zip); return r; }
+    }
+    fs::rename(utf8_path(path_utf8(out_zip) + ".tmp"), out_zip, ec);
+    if (ec) { r.error = "could not write " + path_utf8(out_zip) + ": " + ec.message(); return r; }
+    r.ok = true;
+    return r;
 }
 
 } // namespace bisr::launcher

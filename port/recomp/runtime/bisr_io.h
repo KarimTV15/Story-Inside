@@ -15,6 +15,7 @@ void bisr_utf8_args(int *argc, char ***argv);
 FILE *bisr_fopen(const char *path, const char *mode);
 int bisr_mkdir(const char *path);   /* 0 = created or already there */
 void bisr_remove(const char *path);
+int bisr_rename_replace(const char *from, const char *to);   /* BISR 0.3.2: 1 = renamed (target replaced) */
 
 /* Writes the file completely to "<path>.tmp", flushes it to disk and then replaces <path>
  * in one step (rename / MoveFileEx). After a crash or power loss the file is either the
@@ -25,6 +26,12 @@ int bisr_write_file_atomic(const char *path, const void *data, size_t size);
  * expect bytes exists (crash between writing and replacing on the very first save),
  * that one is used. Returns the number of bytes read, or -1 if there is no file. */
 long bisr_read_file(const char *path, void *buf, size_t max, size_t expect);
+
+/* BISR 0.3.2: called for every step of bisr_write_file_atomic ("create_temp", "write", "flush",
+ * "close", "atomic_replace") and when bisr_read_file recovers a temp file ("recovered_tmp");
+ * error = the OS error text when ok is 0. NULL = no observer. */
+typedef void (*BisrIoObserver)(const char *step, int ok, unsigned long long bytes, const char *error);
+void bisr_set_io_observer(BisrIoObserver fn);
 
 /* BISR 0.2.9: text of the last failure of the functions above ("replacing the save file:
  * Windows error 32 (...)"); bisr_set_error replaces it. */

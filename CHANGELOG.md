@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+### 0.3.2-preview "diagnostics and deep logging" (build format 14; untested in game)
+
+Observability only: no change to save or battle behaviour. docs/DIAGNOSTICS.md.
+- `diag.c`, `diag.h` (new, BISR): structured event log. Levels NORMAL (default), DETAILED,
+  TRACE (`--log-level`, `BIS_LOG_LEVEL`). Lines carry a microsecond monotonic timestamp, a global
+  sequence number, DS thread, CPU (ARM9/ARM7/SYSTEM), subsystem, severity, event and arguments.
+  Files per area (`save.log`, `battle.log`, `hardware.log`, `graphics.log`, `audio.log`,
+  `performance.log`) with header and footer, 16 MiB cap each plus a 1 MiB reserve for errors and
+  save events, rotation to `*.prev.*`, buffered writes with immediate flush for critical and save
+  events. `diagnostic_summary.txt` at exit. History of the last 2000 events for
+  `crash_report.log`/`.json`; hang snapshots (`diagnostic_snapshot.log`) on Ctrl+F10, on the
+  `snapshot.request` file or after 15 s without a frame (`BIS_HANG_SECONDS`). User name and home
+  folder replaced by `<USER>`/`<HOME>`.
+- Save (BISR: `arm7_hle.c`, `save_trace.c`, `bisr_io.c`): save operation IDs and the stages
+  GAME_NEVER_REQUESTED_SAVE ... SAVE_VERIFIED. SAVE_VERIFIED only after the read-back compare
+  and a confirmed flush. Card request/response IDs, EEPROM pages with CRC-32, save memory
+  changes, save thread waits, persistence steps through a new `bisr_io` observer.
+- Battle (BISR: `battle_trace.c` new, `hle.txt`): wrappers for the battle system's constructor,
+  3D init, run, VBlank handler, job queue and destructor (ov008, addresses from the CC0
+  decompilation, same in EU and USA): battle IDs, BATTLE_BEGIN ... BATTLE_END, state changes.
+  `game_guards.c`: wrappers for the texture transfer manager's flush (0x0201f708) and submit
+  (0x0201fb68); the guard now logs the queue state, neighbours, a CPU snapshot and a hypothesis
+  (QUEUE_STATE, MEMORY_CORRUPTION, TIMING, INTERPRETATION, INVALID_GAME_TRANSFER) and adds a
+  summary warning. The skip itself is unchanged.
+- Hardware/graphics/audio (BISR: `boot_test.c`, `sound.c`, `frontend_sdl.c`): IPC, DMA, IRQ
+  (latched while masked, delivery delay), VBlank/HBlank, VRAM bank and display mode changes,
+  unsupported layers, invalid sound commands, underruns, frame-time and slow-operation counters.
+- `sched.h` (BISR): includes the system `<sched.h>` when `BISR_WANT_SYSTEM_SCHED_H` is set
+  (needed for `<pthread.h>` in `diag.c`).
+- BISR.exe: *Diagnostic log level* setting; `--log-level`; `--diagnostic-snapshot`;
+  **EXPORT DIAGNOSTIC REPORT** (ZIP with system info and filtered logs; save size and CRC-32
+  only, no ROM or save contents, user name and folders replaced); `game.log` of the previous run
+  kept as `game.prev.log`.
+- Tests: `port_diag` (ordering, save/battle IDs, rotation, crash history, summary, size limits,
+  concurrency, shutdown flush, privacy), `port_whole_app_logs`, `port_game_guards` (hypotheses,
+  queue overflow), launcher core tests (log level, privacy filter, ZIP, export).
+
 ### 0.3.1-preview "emulator comparison: saves and battles" (build format 13; untested in game)
 
 Compared BISR's hardware behaviour with melonDS (`8818c4f`), DeSmuME (`b549f71`) and GBATEK,

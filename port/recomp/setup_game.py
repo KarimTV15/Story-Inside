@@ -106,7 +106,7 @@ def verify_modules(dsd, work, extract, rom_sha1, env, region="eur"):
     return "modules"
 
 
-BUILD_FORMAT = 13  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
+BUILD_FORMAT = 14  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
 #                   4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options;
 #                   5 = --audio-interp, sound effects, crash-safe saves, UTF-8 paths (0.2.5)
 #                   6 = --devkit, corrected sound effects, master volume, F8 sound line (0.2.6)
@@ -117,6 +117,7 @@ BUILD_FORMAT = 13  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffe
 #                  11 = branches to raw offsets outside the function (0.3.0, owner's EU log)
 #                  12 = trace of the game's save functions, save summary at exit (save_trace.c)
 #                  13 = recompiler CPU fixes (MRS/MSR flags, immediate carry, LDM writeback), battle texture guard (0.3.1)
+#                  14 = structured diagnostics: --log-level/--log-dir, battle and transfer-queue hooks (0.3.2)
 
 
 def build_info(tag, rom_sha1, exe_sha256, verification, seconds, region="eur"):
@@ -278,7 +279,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     sources = ["boot_test.c", "sched.c", "threads_hle.c", "arm7_hle.c", "card.c", "vram.c",
                "render2d.c", "gpu3d.c", "smc.c", "png.c", "hostprof.c", "sound.c", "frontend_sdl.c",
-               "arm7_spi.c", "input_map.c", "bisr_io.c", "restart.c", "text_speed.c", "save_trace.c", "game_guards.c"]  # BISR: touch/mic/PM, controller, soft reset
+               "arm7_spi.c", "input_map.c", "bisr_io.c", "restart.c", "text_speed.c", "save_trace.c", "game_guards.c",
+               "diag.c", "battle_trace.c"]  # BISR: touch/mic/PM, controller, soft reset
     objs = sorted((work / "build" / "recomp" / "obj").glob("*.o"))
     if not objs:
         fail("no compiled objects found in build/recomp/obj")

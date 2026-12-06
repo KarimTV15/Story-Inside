@@ -18,6 +18,12 @@
  *   - Fortsetzen eines beendeten Threads
  * Verstöße werden gezählt (sched_violations) und mit Text gemeldet.
  */
+/* BISR 0.3.2: this file shadows the C library's <sched.h> for files compiled with the runtime
+ * folder on the include path; <pthread.h> includes <sched.h>. diag.c defines
+ * BISR_WANT_SYSTEM_SCHED_H around its <pthread.h> include to get the system header instead. */
+#if defined(BISR_WANT_SYSTEM_SCHED_H) && (defined(__GNUC__) || defined(__clang__))
+#include_next <sched.h>
+#else
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
@@ -77,3 +83,4 @@ void sched_check_all(void);          /* prüft alle schlafenden Threads */
 /* Nur für Tests: absichtlich beschädigen, um die Prüfungen zu prüfen */
 void sched_debug_corrupt_slot(uint32_t key);
 void sched_debug_corrupt_canary(uint32_t key);
+#endif   /* BISR_WANT_SYSTEM_SCHED_H */

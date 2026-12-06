@@ -26,6 +26,7 @@
 #include "sound.h"
 #include "input_map.h"
 #include "arm7_spi.h"
+#include "diag.h"   /* BISR 0.3.2 */
 
 static SDL_Window *win;
 static SDL_Renderer *ren;
@@ -472,6 +473,9 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
             } else if (queued == 0) {
                 stat_underruns++;   /* BISR: counted for the FPS display */
                 totals.underruns++;
+                diag_audio.underruns++;   /* BISR 0.3.2 */
+                DIAG_LIMITED(50, DIAG_DETAILED, DIAG_CPU_SYSTEM, DIAG_SUB_AUDIO, DIAG_SEV_WARN, "AUDIO_UNDERRUN",
+                             "queued_bytes=0 buffer_frames=%d note=\"the PC was too slow for a moment\"", audio_buffer_frames);
                 /* BISR: the sound ran dry (the PC was too slow for a moment). Restart with
                  * half the cushion of silence, so one slow frame gives one short gap
                  * instead of a crackle on every following frame. */
@@ -489,6 +493,7 @@ void frontend_present(const uint32_t *top, const uint32_t *bottom) {
             } else {
                 stat_dropped++;
                 totals.dropped++;
+                diag_audio.overruns++;   /* BISR 0.3.2: sound queue far too full, a frame of sound dropped */
                 audio_fade_in = AUDIO_FADE_SAMPLES;
             }
         }
@@ -612,7 +617,12 @@ int frontend_poll(uint16_t *keys, uint16_t *xy) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
             if (e.key.scancode == SDL_SCANCODE_ESCAPE) return 0;
             if (e.key.scancode == SDL_SCANCODE_TAB && ff_toggle_mode) ff_toggled = !ff_toggled;
-            if (e.key.scancode == SDL_SCANCODE_F10) { screen_swap = !screen_swap; apply_layout(); }
+            /* BISR 0.3.2: Ctrl+F10 = diagnostic snapshot (F10 alone swaps the screens, as before) */
+            if (e.key.scancode == SDL_SCANCODE_F10 && (e.key.mod & SDL_KMOD_CTRL)) {
+                int ok = diag_snapshot("hotkey Ctrl+F10");
+                frontend_notice(ok ? "Diagnostic snapshot written (logs\\diagnostic_snapshot.log)"
+                                   : "Diagnostic snapshot: no log folder", !ok);
+            } else if (e.key.scancode == SDL_SCANCODE_F10) { screen_swap = !screen_swap; apply_layout(); }
             if (e.key.scancode == SDL_SCANCODE_F9) overlay_manual = !overlay_wanted();   /* BISR */
             if (e.key.scancode == SDL_SCANCODE_F8) show_fps = !show_fps;               /* BISR */
             if (e.key.scancode == SDL_SCANCODE_F12) {                                     /* BISR */

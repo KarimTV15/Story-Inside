@@ -20,10 +20,12 @@ hardware. No ROMs or copyrighted game assets are included.
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Pre-release 0.3.1-preview.** Not playable from start to finish. The game boots and the
+> **Pre-release 0.3.2-preview.** Not playable from start to finish. The game boots and the
 > field can be played (short tests by the owner, Europe and USA). **Saving and battles are not
 > confirmed to work**: 0.3.1 fixes the probable cause of the save failure and two hardware
-> differences behind the battle crash, but these fixes have not been played yet. Features
+> differences behind the battle crash, but these fixes have not been played yet. 0.3.2 adds
+> detailed diagnostic logs and a shareable diagnostic report
+> ([docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md)) to find out what still fails. Features
 > marked "untested in game" were checked with synthetic tests only. Back up your save.
 > Existing builds are rebuilt once (BISR.exe asks).
 >
@@ -154,7 +156,7 @@ All in `%LOCALAPPDATA%\BISR` (paste this into Explorer's address bar). With an e
 | Settings | `settings.ini` |
 | Saves | `saves\eur\bis.sav` (*Save folder* button) |
 | Save backups (up to 10) | `saves\eur\backups\` |
-| Logs | `logs\build-*.log`, `logs\game.log` (*Log* button) |
+| Logs | `logs\build-*.log`, `logs\game.log`, `save.log`, `battle.log`, `diagnostic_summary.txt` and more ([docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md)) |
 | Built game | `builds\eur-<start of ROM SHA-1>\` |
 | Downloaded compiler | `toolchain\w64devkit-2.11.0\` |
 
@@ -257,7 +259,9 @@ Settings pages: BISR.exe 0.2.6-preview on a GitHub Actions Windows machine (work
 | **Save recovery** | BISR keeps up to 10 backups in `saves\eur\backups\`. Close the game, copy the backup you want to `saves\eur\bis.sav`. After a crash during saving, a complete `bis.sav.tmp` is used automatically |
 | **Crash** | `logs\game.log` has the last messages. Report it with the BISR version (*About*) |
 
-Please attach the build log or `game.log` when you
+Easiest: Settings → Advanced → **EXPORT DIAGNOSTIC REPORT** (one ZIP with all logs, no ROM or
+save data, your user name and folders replaced; more detail with *Diagnostic log level* →
+Detailed). Or attach the build log or `game.log` when you
 [report a bug](https://github.com/KarimTV15/Story-Inside/issues/new/choose). Never attach
 your ROM, extracted files, BIOS or save file.
 

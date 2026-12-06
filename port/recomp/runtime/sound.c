@@ -25,6 +25,7 @@
 #include <string.h>
 #include "platform.h"
 #include "sound.h"
+#include "diag.h"   /* BISR 0.3.2 */
 
 void arm7_reply(uint32_t tag, uint32_t flag, uint32_t data);   /* arm7_hle.c */
 uint8_t *platform_mem(uint32_t addr);                           /* boot_test.c: ohne Zeitverbrauch */
@@ -730,6 +731,7 @@ static void chan_start(int i) {
         c->adpcm_sample = (int16_t)h; c->adpcm_index = (h >> 16) & 0x7f; if (c->adpcm_index > 88) c->adpcm_index = 88;
     }
     c->lfsr = 0x7fff;
+    diag_audio.channel_starts++;
     chan_prepare(c);
     c->step = 0; set_period(c, c->period);
     direct_gain(c);
@@ -765,7 +767,48 @@ static void track_param(uint32_t a0, uint32_t mask, uint32_t off, uint32_t val) 
     }
 }
 
+/* BISR 0.3.2: audio diagnostics. DETAILED: sequence start/stop, alarms, channel locks; TRACE:
+ * every command except the per-frame volume/pan/driver-info ones (BIS_LOG_AUDIO_ALL=1: those too). */
+static void diag_command(uint32_t id, const uint32_t *a) {
+    static int all = -1;
+    diag_audio.commands++;
+    if (id > 33) {
+        diag_audio.invalid_commands++;
+        DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_AUDIO, DIAG_SEV_WARN, "AUDIO_COMMAND_INVALID",
+                     "id=%u args=0x%08x,0x%08x,0x%08x,0x%08x action=ignored", id, a[0], a[1], a[2], a[3]);
+        return;
+    }
+    if (id == 0 || id == 3) {
+        diag_audio.seq_starts++;
+        if (DIAG_ON(DIAG_DETAILED))
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_AUDIO, DIAG_SEV_INFO, "AUDIO_SEQ_START",
+                       "player=%u command=%s seq=0x%08x bank=0x%08x arg=0x%08x player_active=%u", a[0],
+                       id == 0 ? "START_SEQ" : "START_PREPARED_SEQ", a[1], a[2], a[3],
+                       a[0] < PLAYERS ? (unsigned)pl[a[0]].active : 0u);
+    } else if (id == 1) {
+        diag_audio.seq_stops++;
+        if (DIAG_ON(DIAG_DETAILED))
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_AUDIO, DIAG_SEV_INFO, "AUDIO_SEQ_STOP", "player=%u was_active=%u",
+                       a[0], a[0] < PLAYERS ? (unsigned)pl[a[0]].active : 0u);
+    } else if (id == 18) {
+        diag_audio.alarms++;
+        if (DIAG_ON(DIAG_DETAILED))
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_AUDIO, DIAG_SEV_INFO, "AUDIO_ALARM_SETUP",
+                       "alarm=%u tick=%u period=%u id=%u", a[0], a[1], a[2], a[3] & 0xff);
+    } else if (id == 26 || id == 28) {
+        unsigned n = 0;
+        for (int i = 0; i < 16; i++) if ((a[0] >> i & 1) && ch[i].active) n++;
+        diag_audio.channel_stops += n;
+    }
+    if (!DIAG_ON(DIAG_TRACE)) return;
+    if (all < 0) all = getenv("BIS_LOG_AUDIO_ALL") != NULL;
+    if (!all && (id == 20 || id == 21 || id == 33 || id == 19)) return;
+    diag_event(DIAG_TRACE, DIAG_CPU_ARM7, DIAG_SUB_AUDIO, DIAG_SEV_TRACE, "AUDIO_COMMAND",
+               "id=%u args=0x%08x,0x%08x,0x%08x,0x%08x", id, a[0], a[1], a[2], a[3]);
+}
+
 static void run_command(uint32_t id, const uint32_t *a) {
+    diag_command(id, a);
     switch (id) {
     case 0: player_prepare((int)a[0], a[1], a[2], a[3]); if (a[0] < PLAYERS) pl[a[0]].prepared = 0; break;   /* START_SEQ */
     case 1: if (a[0] < PLAYERS) player_stop((int)a[0]); break;                                             /* STOP_SEQ */
@@ -841,6 +884,7 @@ static void run_command(uint32_t id, const uint32_t *a) {
 
 void sound_command_list(uint32_t list) {
     int n = 0;
+    diag_audio.command_lists++;
     for (uint32_t c = list; c && n < 256; c = m32(c), n++) {
         uint32_t a[4] = { m32(c + 8), m32(c + 12), m32(c + 16), m32(c + 20) };
         run_command(m32(c + 4), a);
@@ -1006,6 +1050,11 @@ void sound_vblank(void) {
     uint64_t want = end * MIX_RATE / 33513982u;
     if (want > mixed) { mix((uint32_t)(want - mixed)); mixed = want; }
     update_shared();
+    {   /* BISR 0.3.2 */
+        unsigned act = 0;
+        for (int i = 0; i < 16; i++) act += ch[i].active != 0;
+        if (act > diag_audio.max_active_channels) diag_audio.max_active_channels = act;
+    }
     debug_stat();
     debug_wav();
 }

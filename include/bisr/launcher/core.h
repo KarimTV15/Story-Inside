@@ -16,7 +16,7 @@ namespace bisr::launcher {
 
 namespace fs = std::filesystem;
 
-inline constexpr std::string_view kVersion = "0.3.1-preview";
+inline constexpr std::string_view kVersion = "0.3.2-preview";
 // bisr_build.json "format": 2 = takes --rom; 3 = takes --language/--audio-buffer/--vsync/--hide-fps;
 // 4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options (0.2.4);
 // 5 = --audio-interp, sound effects (LFO/portamento/sweep), crash-safe saves, UTF-8 paths (0.2.5);
@@ -25,7 +25,7 @@ inline constexpr std::string_view kVersion = "0.3.1-preview";
 // 8 = one build per release (profile eur/usa, extract/<release>) (0.2.8).
 // 9 = checked saves and save notices, 2D frame timing and renderer, DS mixer level (0.2.9).
 // 10 = indirect calls into functions dsd merged, computed jumps via a register, crash report (0.3.0).
-inline constexpr int kBuildFormat = 13;   // must equal setup_game.py BUILD_FORMAT
+inline constexpr int kBuildFormat = 14;   // must equal setup_game.py BUILD_FORMAT
 
 // ---------------------------------------------------------------- folders
 // install: where BISR.exe, tools/, config/ and recomp/ are (may be read-only, e.g. Program Files).
@@ -201,5 +201,51 @@ fs::path utf8_path(std::string_view s);
 
 // Quotes one argument for a Windows command line (CommandLineToArgvW rules).
 std::string quote_windows_arg(std::string_view arg);
+
+// ---------------------------------------------------------------- diagnostics (BISR 0.3.2)
+std::string_view git_commit();   // short commit of the sources BISR.exe was built from ("unknown" if not known)
+bool valid_log_level(std::string_view level);   // normal, detailed, trace (lower case)
+// The log level for the next game start: BISR.exe --log-level > BIS_LOG_LEVEL > the setting.
+// Invalid values are ignored (the next source is used).
+std::string effective_log_level(std::string_view cli, std::string_view env, const Settings& s);
+// BISR.exe --diagnostic-snapshot: the file the running game polls for (see port/recomp/runtime/diag.h)
+fs::path snapshot_request_file(const Paths& paths);
+
+// Text that must not leave the PC in a diagnostic report, longest first, each with its placeholder.
+struct PrivacyWords {
+    std::vector<std::pair<std::string, std::string>> words;   // (text, placeholder)
+};
+// data -> <DATA>, install -> <INSTALL>, rom folder -> <ROM_FOLDER>, home -> <HOME>, user -> <USER>
+PrivacyWords make_privacy_words(const Paths& paths, const fs::path& home, std::string_view user,
+                                const fs::path& rom_folder);
+// Replaces every occurrence (case-insensitive; '\' and '/' count as the same) with its placeholder.
+std::string privacy_filter(std::string_view text, const PrivacyWords& w);
+
+// A ZIP archive without compression ("stored"), UTF-8 names. Enough for text logs; no dependency.
+struct ZipEntry {
+    std::string name;
+    std::string data;
+};
+std::string zip_store(const std::vector<ZipEntry>& entries, std::uint16_t dos_time = 0, std::uint16_t dos_date = 0x21);
+
+// Which files of the log folder go into the report: text logs, summaries and crash reports.
+// Never minidumps (*.dmp hold the game's memory), never anything else.
+bool report_includes_log(std::string_view file_name);
+
+struct ReportInfo {
+    std::string os, cpu_arch, log_level, game, rom_sha1;   // filled by the caller (BISR.exe or a test)
+    fs::path save_file;   // its size and CRC-32 are reported, never its contents
+    fs::path build_info;  // bisr_build.json of the current build (optional)
+    std::vector<std::string> notes;   // extra lines (e.g. the last status of the launcher)
+};
+struct ReportResult {
+    bool ok = false;
+    std::string error;
+    std::vector<std::string> files;     // names inside the ZIP
+    std::vector<std::string> skipped;   // log files left out, with the reason
+};
+// Builds the diagnostic ZIP at out_zip: report_info.txt plus the filtered log folder.
+ReportResult export_diagnostic_report(const Paths& paths, const ReportInfo& info, const fs::path& out_zip,
+                                      const PrivacyWords& privacy, std::uintmax_t max_file_bytes = 32u << 20);
 
 } // namespace bisr::launcher

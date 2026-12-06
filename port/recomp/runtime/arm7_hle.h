@@ -35,3 +35,7 @@ extern uint32_t arm7_card_countdown;
 void arm7_set_card_reply_delay(uint32_t accesses);
 int arm7_card_reply_held(void);
 void arm7_card_reply_release(void);
+/* BISR 0.3.2: the same, with the reason for the diagnostics (countdown, idle, halt, vblank) */
+void arm7_card_reply_release_reason(const char *why);
+/* BISR 0.3.2: fills the final save state of the diagnostic summary (call after the final flush) */
+void arm7_diag_final(void);

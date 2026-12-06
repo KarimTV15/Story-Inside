@@ -25,7 +25,15 @@ function(bisr_port_c_options target)
     if(NOT MSVC)
         target_link_libraries(${target} PRIVATE m)
     endif()
+    # BISR 0.3.2: diag.c uses a mutex and a watchdog thread
+    if(NOT WIN32)
+        target_link_libraries(${target} PRIVATE Threads::Threads)
+    endif()
 endfunction()
+if(NOT WIN32)
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads REQUIRED)
+endif()
 
 # ---- Unit tests (no ROM, no SDL)
 add_executable(bis_test_sched ${BISR_PORT_DIR}/test/test_sched.c ${BISR_RT}/sched.c)
@@ -40,12 +48,15 @@ add_executable(bis_test_input_map ${BISR_PORT_DIR}/test/test_input_map.c ${BISR_
 bisr_port_c_options(bis_test_input_map)
 add_test(NAME port_input_map COMMAND bis_test_input_map)
 
+find_package(Python3 COMPONENTS Interpreter QUIET)   # BISR 0.3.2: also for port_whole_app_logs
+
 # ---- ROM-free link checks of the complete runtime (GNU C, as upstream)
 if(BISR_PORT_LINK_CHECK AND NOT MSVC)
     set(BISR_RT_SOURCES
         ${BISR_RT}/boot_test.c ${BISR_RT}/sched.c ${BISR_RT}/threads_hle.c ${BISR_RT}/arm7_hle.c
         ${BISR_RT}/card.c ${BISR_RT}/vram.c ${BISR_RT}/render2d.c ${BISR_RT}/gpu3d.c ${BISR_RT}/smc.c
         ${BISR_RT}/png.c ${BISR_RT}/hostprof.c ${BISR_RT}/sound.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/input_map.c ${BISR_RT}/bisr_io.c ${BISR_RT}/restart.c ${BISR_RT}/text_speed.c ${BISR_RT}/save_trace.c ${BISR_RT}/game_guards.c
+        ${BISR_RT}/diag.c ${BISR_RT}/battle_trace.c
         ${BISR_PORT_DIR}/test/romfree/stubs.c)
 
     add_executable(bis_runtime_romfree ${BISR_RT_SOURCES})
@@ -99,23 +110,30 @@ if(BISR_PORT_LINK_CHECK AND NOT MSVC)
                      COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
                              --save ${BISR_HARNESS_DIR}/bis.sav 5000)
             set_tests_properties(port_whole_app PROPERTIES
-                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_SCALE=2;BIS_NO_RESTART=1;BISR_HARNESS_SHOT=${BISR_HARNESS_DIR}/shot.bmp"
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_SCALE=2;BIS_NO_RESTART=1;BISR_HARNESS_SHOT=${BISR_HARNESS_DIR}/shot.bmp;BIS_LOG_DIR=${BISR_HARNESS_DIR}/logs;BIS_LOG_LEVEL=detailed"
                 PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
                 FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
+                FIXTURES_SETUP bisr_harness_logs
                 TIMEOUT 300)
+            # BISR 0.3.2: the diagnostic files of that run (headers, footers, summary, no home path)
+            if(Python3_Interpreter_FOUND)
+                add_test(NAME port_whole_app_logs
+                         COMMAND ${Python3_EXECUTABLE} -I ${BISR_PORT_DIR}/test/check_diag_logs.py ${BISR_HARNESS_DIR}/logs)
+                set_tests_properties(port_whole_app_logs PROPERTIES FIXTURES_REQUIRED bisr_harness_logs)
+            endif()
             # the same in the default layout of new installs (immersive 16:9), started in fullscreen
             add_test(NAME port_whole_app_immersive
                      COMMAND bis_pc_harness ${BISR_HARNESS_DIR}/extract/eur --rom ${BISR_HARNESS_DIR}/synthetic.nds
                              --save ${BISR_HARNESS_DIR}/bis.sav 5000)
             set_tests_properties(port_whole_app_immersive PROPERTIES
-                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_LAYOUT=immersive;BIS_OVERLAY=auto;BIS_FULLSCREEN=1;BIS_NO_RESTART=1"
+                ENVIRONMENT "SDL_VIDEO_DRIVER=${BISR_HARNESS_VIDEO};SDL_RENDER_DRIVER=software;SDL_AUDIO_DRIVER=dummy;BIS_LAYOUT=immersive;BIS_OVERLAY=auto;BIS_FULLSCREEN=1;BIS_NO_RESTART=1;BIS_LOG_DIR=${BISR_HARNESS_DIR}/logs_immersive"
                 PASS_REGULAR_EXPRESSION "HARNESS OK.*BISR: normal exit"
                 FAIL_REGULAR_EXPRESSION "HARNESS FAIL"
                 TIMEOUT 300)
 
             # BISR: frontend integration test (offscreen video, virtual gamepad, no ROM)
             add_executable(bis_test_frontend_sdl ${BISR_PORT_DIR}/test/test_frontend_sdl.c
-                           ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c)
+                           ${BISR_RT}/frontend_sdl.c ${BISR_RT}/input_map.c ${BISR_RT}/diag.c ${BISR_RT}/bisr_io.c)
             bisr_port_c_options(bis_test_frontend_sdl)
             target_compile_definitions(bis_test_frontend_sdl PRIVATE PLATFORM_SDL)
             target_link_libraries(bis_test_frontend_sdl PRIVATE SDL3::SDL3)
@@ -129,30 +147,36 @@ endif()
 
 # ---- Save-file round trip through the ARM7 card replacement (no ROM)
 add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c
-               ${BISR_RT}/bisr_io.c)
+               ${BISR_RT}/bisr_io.c ${BISR_RT}/diag.c)
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
 
 # ---- BISR 0.2.10: trace of the game's save calls + summary verdict, through the real card code
 add_executable(bis_test_save_trace ${BISR_PORT_DIR}/test/test_save_trace.c ${BISR_RT}/save_trace.c
-               ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/bisr_io.c)
+               ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/bisr_io.c ${BISR_RT}/diag.c)
 bisr_port_c_options(bis_test_save_trace)
 target_include_directories(bis_test_save_trace PRIVATE ${BISR_PORT_DIR}/test/romfree)
 add_test(NAME port_save_trace COMMAND bis_test_save_trace ${CMAKE_CURRENT_BINARY_DIR})
 
 # BISR 0.3.1: guard against impossible texture-transfer entries (battle crash)
-add_executable(bis_test_game_guards ${BISR_PORT_DIR}/test/test_game_guards.c ${BISR_RT}/game_guards.c)
+add_executable(bis_test_game_guards ${BISR_PORT_DIR}/test/test_game_guards.c ${BISR_RT}/game_guards.c
+               ${BISR_RT}/diag.c ${BISR_RT}/bisr_io.c)
 bisr_port_c_options(bis_test_game_guards)
 target_include_directories(bis_test_game_guards PRIVATE ${BISR_PORT_DIR}/test/romfree ${BISR_RT})
 add_test(NAME port_game_guards COMMAND bis_test_game_guards)
 
+# ---- BISR 0.3.2: structured diagnostics (events, IDs, rotation, limits, crash report, summary)
+add_executable(bis_test_diag ${BISR_PORT_DIR}/test/test_diag.c ${BISR_RT}/diag.c ${BISR_RT}/bisr_io.c)
+bisr_port_c_options(bis_test_diag)
+add_test(NAME port_diag COMMAND bis_test_diag ${CMAKE_CURRENT_BINARY_DIR})
+
 # ---- BISR: ARM7 sound driver with synthetic sequences (pitch, LFO, portamento, queue)
-add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c)
+add_executable(bis_test_sound ${BISR_PORT_DIR}/test/test_sound.c ${BISR_RT}/sound.c ${BISR_RT}/diag.c ${BISR_RT}/bisr_io.c)
 bisr_port_c_options(bis_test_sound)
 add_test(NAME port_sound COMMAND bis_test_sound)
 
 # ---- BISR 0.2.7: sound driver with random synthetic input (robustness; see the file header)
-add_executable(bis_test_sound_fuzz ${BISR_PORT_DIR}/test/test_sound_fuzz.c ${BISR_RT}/sound.c)
+add_executable(bis_test_sound_fuzz ${BISR_PORT_DIR}/test/test_sound_fuzz.c ${BISR_RT}/sound.c ${BISR_RT}/diag.c ${BISR_RT}/bisr_io.c)
 bisr_port_c_options(bis_test_sound_fuzz)
 add_test(NAME port_sound_fuzz COMMAND bis_test_sound_fuzz 200)
 

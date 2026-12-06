@@ -21,6 +21,7 @@
 #include "arm7_hle.h"
 #include "sound.h"
 #include "arm7_spi.h"
+#include "diag.h"   /* BISR 0.3.2 */
 
 #define TAG_FS 11
 
@@ -31,8 +32,19 @@ static uint32_t recv_q[RECV_MAX];
 static unsigned recv_head, recv_tail;
 
 static void reply(uint32_t tag, uint32_t flag, uint32_t data) {
-    if (recv_tail - recv_head >= RECV_MAX) { HLE(FEHLT, "ARM7: Empfangs-FIFO voll, Antwort verworfen"); return; }
+    if (recv_tail - recv_head >= RECV_MAX) {
+        HLE(FEHLT, "ARM7: Empfangs-FIFO voll, Antwort verworfen");
+        diag_hw.ipc_full_drops++;   /* BISR 0.3.2 */
+        DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_IPC, DIAG_SEV_ERROR, "IPC_RECV_FIFO_FULL",
+                     "tag=%u data=0x%07x depth=%u reply_dropped=yes", tag & 0x1f, data, recv_tail - recv_head);
+        return;
+    }
     recv_q[recv_tail++ % RECV_MAX] = (tag & 0x1f) | (flag & 1) << 5 | data << 6;
+    unsigned depth = recv_tail - recv_head;
+    if (depth > diag_hw.ipc_max_depth) diag_hw.ipc_max_depth = depth;
+    if (DIAG_ON(DIAG_TRACE))
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM7, DIAG_SUB_IPC, DIAG_SEV_TRACE, "IPC_FIFO_WRITE",
+                   "direction=arm7_to_arm9 tag=%u flag=%u data=0x%07x depth=%u", tag & 0x1f, flag & 1, data, depth);
 }
 void arm7_reply(uint32_t tag, uint32_t flag, uint32_t data) { reply(tag, flag, data); }   /* sound.c: Alarme */
 
@@ -40,8 +52,16 @@ int arm7_recv_empty(void) { return recv_head == recv_tail; }
 unsigned arm7_recv_count(void) { return recv_tail - recv_head; }   /* BISR: Füllstand (arm7_spi.c) */
 
 uint32_t arm7_recv_pop(void) {
-    if (arm7_recv_empty()) return 0;
-    return recv_q[recv_head++ % RECV_MAX];
+    if (arm7_recv_empty()) {   /* BISR 0.3.2: the game read an empty FIFO */
+        DIAG_LIMITED(20, DIAG_DETAILED, DIAG_CPU_ARM9, DIAG_SUB_IPC, DIAG_SEV_WARN, "IPC_FIFO_READ_EMPTY",
+                     "register=0x04100000 value=0 note=\"read while the receive FIFO was empty\"");
+        return 0;
+    }
+    diag_hw.ipc_received++;
+    uint32_t w = recv_q[recv_head++ % RECV_MAX];
+    if (arm7_recv_empty() && DIAG_ON(DIAG_TRACE))
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM9, DIAG_SUB_IPC, DIAG_SEV_TRACE, "IPC_FIFO_EMPTY", "last_tag=%u", w & 0x1f);
+    return w;
 }
 
 /* ---------------------------------------------------------------- Kanal 11: Karte */
@@ -141,6 +161,8 @@ static void save_message(int error, const char *text) {
 void arm7_set_save_path(const char *path) { backup_path = path; }
 const char *arm7_get_save_path(void) { return backup_path; }
 
+static void persist_step(const char *step, int ok, unsigned long long bytes, const char *error);
+
 static void backup_init(void) {
     if (backup_ready) return;
     backup_ready = 1;
@@ -151,7 +173,18 @@ static void backup_init(void) {
     }
     fprintf(stderr, "  [save] save file: %s\n", backup_path);
     /* BISR: UTF-8 path (Windows), and a crash during the very first save is recovered */
+    uint64_t t0 = diag_now_us();
+    bisr_set_io_observer(persist_step);   /* BISR 0.3.2: also reports a recovered .tmp file */
     long n = bisr_read_file(backup_path, backup, sizeof backup, backup_size);
+    diag_perf.save_load_ms = (double)(diag_now_us() - t0) / 1000.0;   /* BISR 0.3.2 */
+    diag_save.has_file = 1;
+    if (n >= 0)
+        diag_event(DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_PERSIST, DIAG_SEV_INFO, "SAVE_FILE_LOADED",
+                   "path=%s bytes=%ld expected=%lu crc32=%08lx duration_ms=%.2f", backup_path, n,
+                   (unsigned long)backup_size, (unsigned long)save_crc32(backup, backup_size), diag_perf.save_load_ms);
+    else
+        diag_event(DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_PERSIST, DIAG_SEV_INFO, "SAVE_FILE_ABSENT",
+                   "path=%s os_error=\"%s\" result=empty_save_memory", backup_path, bisr_last_error());
     if (n >= 0) {
         fprintf(stderr, "  [arm7] Spielstand geladen: %s (%ld Bytes)\n", backup_path, n);
         if (n != (long)backup_size)
@@ -165,14 +198,49 @@ static void backup_init(void) {
 
 /* Writes the save memory to the file and reads it back. 1 = the file now holds exactly the
  * game's save memory. */
+/* BISR 0.3.2: every step of bisr_write_file_atomic as a PERSIST event (see bisr_io.h) */
+static int persist_flushed;
+static void persist_step(const char *step, int ok, unsigned long long bytes, const char *error) {
+    if (!strcmp(step, "flush") && ok) { persist_flushed = 1; diag_save.file_flushes++; }
+    if (!strcmp(step, "recovered_tmp")) diag_save.recoveries++;
+    diag_event(ok ? DIAG_DETAILED : DIAG_NORMAL, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, ok ? DIAG_SEV_INFO : DIAG_SEV_ERROR,
+               "PERSIST_STEP", "step=%s result=%s bytes=%llu%s%s%s", step, ok ? "OK" : "FAILED", bytes,
+               error ? " os_error=\"" : "", error ? error : "", error ? "\"" : "");
+}
+
 static int save_write_file(void) {
     static uint8_t check[BACKUP_MAX];
+    bisr_set_io_observer(persist_step);
+    uint64_t t0 = diag_now_us();
+    uint32_t crc = save_crc32(backup, backup_size);
+    diag_save.file_write_attempts++;
+    persist_flushed = 0;
+    diag_event(DIAG_DETAILED, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, DIAG_SEV_INFO, "PERSIST_WRITE_BEGIN",
+               "path=%s temp=%s.tmp bytes=%lu crc32=%08lx", backup_path, backup_path, (unsigned long)backup_size,
+               (unsigned long)crc);
     if (!bisr_write_file_atomic(backup_path, backup, backup_size)) return 0;
+    diag_save.file_write_ok++;
+    diag_save_stage(DIAG_SAVE_FILE_WRITTEN);
+    if (persist_flushed) diag_save_stage(DIAG_SAVE_FILE_FLUSHED);
     long n = bisr_read_file(backup_path, check, backup_size, backup_size);
     if (n != (long)backup_size || memcmp(check, backup, backup_size) != 0) {
         bisr_set_error("read-back check failed: the file does not contain what was written");
+        diag_event(DIAG_NORMAL, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, DIAG_SEV_ERROR, "PERSIST_VERIFY",
+                   "result=MISMATCH bytes_read=%ld expected=%lu crc32_memory=%08lx crc32_file=%08lx", n,
+                   (unsigned long)backup_size, (unsigned long)crc,
+                   (unsigned long)(n > 0 ? save_crc32(check, (uint32_t)n) : 0));
         return 0;
     }
+    diag_save.file_verifies_ok++;
+    double ms = (double)(diag_now_us() - t0) / 1000.0;
+    if (ms > diag_perf.save_write_ms_max) diag_perf.save_write_ms_max = ms;
+    diag_event(DIAG_NORMAL, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, DIAG_SEV_INFO, "PERSIST_VERIFY",
+               "result=OK bytes=%lu crc32_memory=%08lx crc32_file=%08lx flushed=%s duration_ms=%.2f",
+               (unsigned long)backup_size, (unsigned long)crc, (unsigned long)save_crc32(check, backup_size),
+               persist_flushed ? "yes" : "no", ms);
+    /* SAVE_VERIFIED only here: the file was read back and is byte for byte the save memory */
+    if (persist_flushed) diag_save_stage(DIAG_SAVE_VERIFIED);
+    else diag_save_op_end(0, "file verified, but the flush to disk was not confirmed");
     return 1;
 }
 
@@ -202,6 +270,11 @@ void arm7_flush_save(void) {
         return;
     }
     sv.file_errors++;
+    diag_save.file_failures++;   /* BISR 0.3.2 */
+    diag_event(DIAG_NORMAL, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, DIAG_SEV_ERROR, "PERSIST_WRITE_FAILED",
+               "path=%s failures=%u os_error=\"%s\" previous_file=unchanged retry=yes", backup_path, sv.file_errors,
+               bisr_last_error());
+    diag_warning("The save file could not be written at least once (see save.log)");
     char m[384];
     snprintf(m, sizeof m, "SAVE FILE NOT WRITTEN: %s (%s). Retrying; do not close the game yet.",
              backup_path, bisr_last_error());
@@ -221,6 +294,8 @@ int arm7_flush_save_final(void) {
     }
     fprintf(stderr, "  [save] ERROR: the game's newest save could not be written to %s (%s)\n",
             backup_path, bisr_last_error());
+    diag_event(DIAG_NORMAL, DIAG_CPU_SYSTEM, DIAG_SUB_PERSIST, DIAG_SEV_CRITICAL, "SAVE_LOST_AT_EXIT",
+               "path=%s os_error=\"%s\"", backup_path, bisr_last_error());
     return 0;
 }
 
@@ -234,6 +309,13 @@ void arm7_save_stats(Arm7SaveStats *s) {
     s->size = backup_size;
     s->crc = save_crc32(backup, backup_size);
     s->last_file_crc = save_last_file_crc;
+}
+
+/* BISR 0.3.2: the save's final state for the diagnostic summary (after arm7_flush_save_final) */
+void arm7_diag_final(void) {
+    diag_save.has_file = backup_path != NULL;
+    diag_save.unsaved_at_exit = backup_dirty && backup_path != NULL;
+    if (backup_ready) { diag_save.final_crc = save_crc32(backup, backup_size); diag_save.final_crc_valid = 1; }
 }
 
 /* BISR 0.2.10: cmd->result of the last card command (CARD_GetResultCode on the ARM9) */
@@ -294,27 +376,61 @@ static uint32_t card_reply_delay;   /* 0 = reply at once (unit tests); the game 
 static int card_reply_held;
 void arm7_set_card_reply_delay(uint32_t accesses) { card_reply_delay = accesses; }
 int arm7_card_reply_held(void) { return card_reply_held; }
-void arm7_card_reply_release(void) {
+
+/* BISR 0.3.2: request/response correlation of card commands */
+static uint32_t card_req_id, card_req_cmd, card_req_result;
+static uint64_t card_req_t0;
+static int card_req_is_write;
+
+static void card_response(const char *wake_reason) {
+    double us = (double)(diag_now_us() - card_req_t0);
+    diag_event(card_req_cmd == CARD_REQ_READ_BACKUP ? DIAG_TRACE : DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_CARD,
+               card_req_result == CARD_OK ? DIAG_SEV_INFO : DIAG_SEV_WARN, "CARD_RESPONSE",
+               "request_id=%u response_id=%u command=%s result=%u wait_us=%.0f wake=%s", card_req_id, card_req_id,
+               card_req_name(card_req_cmd), card_req_result, us, wake_reason);
+    if (card_req_is_write) {
+        card_req_is_write = 0;
+        diag_save_stage(DIAG_SAVE_EEPROM_COMPLETED);
+    }
+}
+
+void arm7_card_reply_release_reason(const char *why) {
     arm7_card_countdown = 0;
     if (!card_reply_held) return;
     card_reply_held = 0;
+    diag_save.wakes++;
     reply(TAG_FS, 1, 0);
+    if (DIAG_ON(DIAG_DETAILED) && card_req_cmd != CARD_REQ_READ_BACKUP)
+        diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_SAVETHREAD, DIAG_SEV_INFO, "SAVE_THREAD_WAKE",
+                   "request_id=%u reason=%s pending_replies=%u", card_req_id, why, arm7_recv_count());
+    card_response(why);
 }
+void arm7_card_reply_release(void) { arm7_card_reply_release_reason("host"); }
 
 static void card_finish(uint32_t result) {
     if (card_cmd_buf) wr32(card_cmd_buf + 0, result);   /* cmd->result */
+    card_req_result = result;
     if (card_reply_delay) {
         card_reply_held = 1;
         arm7_card_countdown = card_reply_delay;
+        diag_save.held_replies++;
+        if (DIAG_ON(DIAG_DETAILED) && card_req_cmd != CARD_REQ_READ_BACKUP)
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_SAVETHREAD, DIAG_SEV_INFO, "SAVE_THREAD_WAIT",
+                       "request_id=%u state=waiting_for_card_reply delay_accesses=%u", card_req_id, card_reply_delay);
         HLE(SIMULIERT, "ARM7 Karte: Antwort nach kurzer Bearbeitungszeit");
         return;
     }
     reply(TAG_FS, 1, 0);
+    card_response("immediate");
 }
 
 static void save_changed(uint32_t dst, uint32_t len) {
     if (!len) return;
+    if (!backup_dirty)   /* BISR 0.3.2 */
+        diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_SAVEMEM, DIAG_SEV_INFO, "SAVEMEM_DIRTY",
+                   "from=clean to=dirty first_address=0x%04x", dst);
     backup_dirty = 1;
+    diag_save_stage(DIAG_SAVE_MEMORY_MODIFIED);
     backup_quiet_frames = 0;   /* BISR 0.2.7 */
     uint32_t end = dst + len - 1;
     if (dst >= backup_size || len > backup_size - dst) { dst = 0; end = backup_size - 1; }   /* wrapped */
@@ -337,6 +453,20 @@ static void card_command(uint32_t data) {
     uint32_t len = card_cmd_buf ? rd32(card_cmd_buf + CMD_LEN) : 0;
     uint32_t caps = card_cmd_buf ? rd32(card_cmd_buf + CMD_CAPS) : 0;
     if (len > backup_size) len = backup_size;   /* the SDK sends at most 256 bytes per command */
+    /* BISR 0.3.2: request ID; the response (CARD_RESPONSE) carries the same ID */
+    if (data != CARD_REQ_INIT) {
+        if (card_reply_held)
+            DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_CARD, DIAG_SEV_WARN, "CARD_REQUEST_WHILE_PENDING",
+                         "new_command=%s pending_request_id=%u pending_command=%s", card_req_name(data), card_req_id,
+                         card_req_name(card_req_cmd));
+        card_req_id++;
+        card_req_cmd = data;
+        card_req_t0 = diag_now_us();
+        diag_save.card_requests++;
+        diag_event(data == CARD_REQ_READ_BACKUP ? DIAG_TRACE : DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_CARD,
+                   DIAG_SEV_INFO, "CARD_REQUEST", "request_id=%u command=%s id=%u src=0x%08x dst=0x%08x length=%u",
+                   card_req_id, card_req_name(data), data, src, dst, len);
+    }
     /* BISR 0.2.10: every command that changes or checks the save memory is always logged
      * (reads only with BIS_SAVELOG=1: the game reads its whole save at start) */
     if (data != CARD_REQ_INIT && (save_verbose() || (data != CARD_REQ_READ_BACKUP && save_lines < 400))) {
@@ -369,6 +499,7 @@ static void card_command(uint32_t data) {
     }
     case CARD_REQ_READ_BACKUP:
         sv.reads++;
+        diag_save.eeprom_reads++;
         for (uint32_t i = 0; i < len; i++) wr8(dst + i, backup[backup_addr(src + i)]);
         HLE(SIMULIERT, "ARM7 Karte: Spielstand lesen (aus Datei bzw. leer = 0xFF)");
         card_finish(CARD_OK);
@@ -377,7 +508,42 @@ static void card_command(uint32_t data) {
     case CARD_REQ_PROGRAM_BACKUP:
         /* beobachtet (Befehl 8): Quelle = RAM, Ziel = Spielstand-Adresse */
         sv.writes++;
-        for (uint32_t i = 0; i < len; i++) backup[backup_addr(dst + i)] = rd8(src + i);
+        {   /* BISR 0.3.2: EEPROM write with page, payload checksum and the change it made */
+            uint32_t page_size = card_cmd_buf ? rd32(card_cmd_buf + CMD_PAGE) : 0;
+            if (!page_size || page_size > backup_size) page_size = 32;
+            static uint8_t before[256];
+            uint32_t n = len < sizeof before ? len : (uint32_t)sizeof before;
+            for (uint32_t i = 0; i < n; i++) before[i] = backup[backup_addr(dst + i)];
+            uint32_t crc_before = save_crc32(before, n);
+            diag_save.card_write_requests++;
+            diag_save.eeprom_writes++;
+            diag_save_op_begin("eeprom_write");
+            diag_save_stage(DIAG_SAVE_EEPROM_RECEIVED);
+            card_req_is_write = 1;
+            uint32_t pc = 0xffffffffu;   /* CRC-32 of the data the game sends (not the data itself) */
+            for (uint32_t i = 0; i < len; i++) {
+                pc ^= rd8(src + i);
+                for (int k = 0; k < 8; k++) pc = (pc >> 1) ^ (0xedb88320u & (0u - (pc & 1u)));
+            }
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_EEPROM, DIAG_SEV_INFO, "EEPROM_WRITE_BEGIN",
+                       "request_id=%u address=0x%04x length=%u page=%u page_size=%u payload_crc32=%08lx wel=1 busy=0 "
+                       "status=0x%02x", card_req_id, dst, len, dst / page_size, page_size, (unsigned long)~pc,
+                       backup_status_reg);
+            for (uint32_t i = 0; i < len; i++) backup[backup_addr(dst + i)] = rd8(src + i);
+            uint32_t changed = 0;
+            for (uint32_t i = 0; i < n; i++) changed += before[i] != backup[backup_addr(dst + i)];
+            static uint8_t page_seen[BACKUP_MAX / 16];   /* pages changed in this session */
+            for (uint32_t pg = dst / page_size; len && pg <= (dst + len - 1) / page_size && pg < sizeof page_seen; pg++)
+                if (!page_seen[pg]) { page_seen[pg] = 1; diag_save.dirty_pages++; }
+            for (uint32_t i = 0; i < n; i++) before[i] = backup[backup_addr(dst + i)];
+            diag_save.bytes_changed += changed;
+            if (changed) diag_save.memory_modifications++;
+            diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_SAVEMEM, DIAG_SEV_INFO, "SAVEMEM_MODIFIED",
+                       "request_id=%u range=0x%04x-0x%04x bytes=%u bytes_changed=%u crc32_before=%08lx crc32_after=%08lx "
+                       "pages=%u-%u", card_req_id, dst, dst + (len ? len - 1 : 0), len, changed,
+                       (unsigned long)crc_before, (unsigned long)save_crc32(before, n),
+                       dst / page_size, (dst + (len ? len - 1 : 0)) / page_size);
+        }
         save_changed(dst, len);
         if (len && save_lines < 400) {
             save_lines++;
@@ -392,9 +558,15 @@ static void card_command(uint32_t data) {
     case CARD_REQ_VERIFY_BACKUP: {
         /* beobachtet (Befehl 9, direkt nach 8 mit gleichen Werten): vergleichen */
         sv.verifies++;
+        diag_save.eeprom_verifies++;
         uint32_t bad = UINT32_MAX;
         for (uint32_t i = 0; i < len && bad == UINT32_MAX; i++)
             if (backup[backup_addr(dst + i)] != rd8(src + i)) bad = i;
+        if (bad != UINT32_MAX) diag_save.eeprom_verify_failed++;
+        diag_event(bad == UINT32_MAX ? DIAG_DETAILED : DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_EEPROM,
+                   bad == UINT32_MAX ? DIAG_SEV_INFO : DIAG_SEV_ERROR, "EEPROM_VERIFY",
+                   "request_id=%u address=0x%04x length=%u result=%s%s", card_req_id, dst, len,
+                   bad == UINT32_MAX ? "MATCH" : "MISMATCH", bad == UINT32_MAX ? "" : " (the game will retry or report an error)");
         HLE(SIMULIERT, "ARM7 Karte: Spielstand pruefen");
         if (bad != UINT32_MAX) {
             sv.verify_failed++;
@@ -407,10 +579,14 @@ static void card_command(uint32_t data) {
     case CARD_REQ_READ_STATUS:
         /* BISR 0.2.9: status register (write-in-progress never set: writes finish at once) */
         wr8(dst, backup_status_reg);
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM7, DIAG_SUB_EEPROM, DIAG_SEV_TRACE, "EEPROM_STATUS_READ",
+                   "status=0x%02x busy=0 wel=%u", backup_status_reg, (backup_status_reg >> 1) & 1);
         card_finish(CARD_OK);
         return;
     case CARD_REQ_WRITE_STATUS:
         backup_status_reg = (uint8_t)(rd8(src) & 0x0c);   /* block-protect bits */
+        diag_event(DIAG_DETAILED, DIAG_CPU_ARM7, DIAG_SUB_EEPROM, DIAG_SEV_INFO, "EEPROM_STATUS_WRITE",
+                   "status=0x%02x block_protect=%u", backup_status_reg, (backup_status_reg >> 2) & 3);
         card_finish(CARD_OK);
         return;
     case CARD_REQ_ERASE_SECTOR_BACKUP:
@@ -435,6 +611,9 @@ static void card_command(uint32_t data) {
      * which a game could take for a completed save). */
     sv.unsupported++;
     HLE(FEHLT, "ARM7 Karte: Befehl nicht unterstuetzt (CARD_RESULT_UNSUPPORTED)");
+    DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_CARD, DIAG_SEV_WARN, "CARD_COMMAND_UNSUPPORTED",
+                 "request_id=%u command=%u name=%s caps=0x%04x result=UNSUPPORTED", card_req_id, data,
+                 card_req_name(data), caps);
     if (sv.unsupported <= 10) {
         fprintf(stderr, "  [save] card command %u (%s) not supported: answered UNSUPPORTED. Buffer:", data,
                 card_req_name(data));
@@ -524,6 +703,10 @@ static void snd_command(uint32_t data) {
 void arm7_pxi_send(uint32_t word) {
     uint32_t tag = word & 0x1f, flag = (word >> 5) & 1, data = word >> 6;
     (void)flag;
+    diag_hw.ipc_sent++;   /* BISR 0.3.2 */
+    if (DIAG_ON(DIAG_TRACE) && tag != TAG_SND)
+        diag_event(DIAG_TRACE, DIAG_CPU_ARM9, DIAG_SUB_IPC, DIAG_SEV_TRACE, "IPC_FIFO_WRITE",
+                   "direction=arm9_to_arm7 tag=%u flag=%u data=0x%07x", tag, flag, data);
     platform_inhibit_irq++;   /* unser Ersatz-Code darf nicht unterbrochen werden */
     switch (tag) {
     case TAG_FS:
@@ -558,6 +741,9 @@ void arm7_pxi_send(uint32_t word) {
     default: {
         static int shown;
         HLE(FEHLT, "ARM7: Nachricht auf einem Kanal ohne Ersatz (verworfen)");
+        diag_hw.ipc_unknown++;
+        DIAG_LIMITED(20, DIAG_NORMAL, DIAG_CPU_ARM7, DIAG_SUB_IPC, DIAG_SEV_WARN, "IPC_UNHANDLED_CHANNEL",
+                     "tag=%u flag=%u data=0x%07x response=none", tag, flag, data);
         if (shown++ < 10)
             fprintf(stderr, "  [arm7] Kanal %u ohne Ersatz: Daten %07x Flag %u\n", tag, data, flag);
         break;

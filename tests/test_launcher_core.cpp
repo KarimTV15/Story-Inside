@@ -443,3 +443,160 @@ TEST_CASE("launcher: home shows the save file (0.2.9)") {
     in.game_running = true;
     CHECK(home_state(in).next_step.find("Save in the game's menu") != std::string::npos);
 }
+
+// ---------------------------------------------------------------- BISR 0.3.2: diagnostics
+
+TEST_CASE("diagnostics: log level setting, BIS_LOG_LEVEL and --log-level") {
+    Settings s;
+    CHECK(s.get("log_level") == "normal");   // TRACE is never the default
+    auto a = s.game_args();
+    auto it = std::find(a.begin(), a.end(), std::string("--log-level"));
+    REQUIRE(it != a.end());
+    CHECK(*(it + 1) == "normal");
+    s.set("log_level", "detailed");
+    CHECK(s.get("log_level") == "detailed");
+    s.set("log_level", "verbose");   // not a choice
+    CHECK(s.get("log_level") == "detailed");
+    CHECK(effective_log_level("", "", s) == "detailed");
+    CHECK(effective_log_level("", "TRACE", s) == "trace");         // environment over the setting
+    CHECK(effective_log_level("normal", "trace", s) == "normal");  // command line over everything
+    CHECK(effective_log_level("bogus", "bogus", s) == "detailed"); // invalid values are ignored
+    CHECK(valid_log_level("trace") && !valid_log_level("Trace2"));
+    Settings t;
+    t.set("log_level", effective_log_level("trace", "", s));
+    auto b = t.game_args();
+    CHECK(*(std::find(b.begin(), b.end(), std::string("--log-level")) + 1) == "trace");
+    CHECK(!git_commit().empty());
+}
+
+TEST_CASE("diagnostics: privacy filter") {
+    Paths p;
+    p.install = "/opt/Games/BISR";
+    p.data = "/home/alice/.local/BISR";
+    auto w = make_privacy_words(p, "/home/alice", "alice", "/media/alice/roms");
+    CHECK(privacy_filter("save /home/alice/.local/BISR/saves/eur/bis.sav", w) == "save <DATA>/saves/eur/bis.sav");
+    CHECK(privacy_filter("rom /media/alice/roms/game.nds", w) == "rom <ROM_FOLDER>/game.nds");
+    CHECK(privacy_filter("docs in /home/alice/Documents", w) == "docs in <HOME>/Documents");
+    CHECK(privacy_filter("user ALICE logged", w) == "user <USER> logged");
+    CHECK(privacy_filter("tool /opt/Games/BISR/tools/x", w) == "tool <INSTALL>/tools/x");
+    // Windows paths: either slash, any case
+    Paths q;
+    q.data = "C:\\Users\\Bob Smith\\AppData\\Local\\BISR";
+    auto v = make_privacy_words(q, "C:\\Users\\Bob Smith", "Bob Smith", {});
+    CHECK(privacy_filter("C:/users/bob smith/AppData/Local/BISR/logs/game.log", v) == "<DATA>/logs/game.log");
+    CHECK(privacy_filter("[save] C:\\Users\\Bob Smith\\Desktop\\x", v) == "[save] <HOME>\\Desktop\\x");
+    // too short to be safe to replace: kept
+    auto z = make_privacy_words(Paths{}, "/", "ab", {});
+    CHECK(privacy_filter("a/b ab", z) == "a/b ab");
+}
+
+namespace {
+std::uint32_t rd32le(const std::string& z, std::size_t at) {
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(z[at])) |
+           static_cast<std::uint32_t>(static_cast<unsigned char>(z[at + 1])) << 8 |
+           static_cast<std::uint32_t>(static_cast<unsigned char>(z[at + 2])) << 16 |
+           static_cast<std::uint32_t>(static_cast<unsigned char>(z[at + 3])) << 24;
+}
+// the entries of a stored ZIP, read through its central directory (as an unzip tool would)
+std::vector<ZipEntry> unzip_store(const std::string& z) {
+    std::vector<ZipEntry> out;
+    const auto eocd = z.rfind(std::string("PK\x05\x06", 4));
+    if (eocd == std::string::npos) return out;
+    const auto count = rd32le(z, eocd + 8) & 0xffff;
+    auto cd = rd32le(z, eocd + 16);
+    for (std::uint32_t i = 0; i < count; i++) {
+        if (rd32le(z, cd) != 0x02014b50u) break;
+        const auto size = rd32le(z, cd + 24), nlen = rd32le(z, cd + 28) & 0xffff, off = rd32le(z, cd + 42);
+        std::string name = z.substr(cd + 46, nlen);
+        const auto lnlen = rd32le(z, off + 26) & 0xffff;
+        out.push_back({name, z.substr(off + 30 + lnlen, size)});
+        cd += 46 + nlen;
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("diagnostics: stored ZIP is readable and checksummed") {
+    std::vector<ZipEntry> e{{"a.txt", "hello"}, {"logs/b.log", std::string(1000, 'x')}, {"empty.txt", ""}};
+    const auto z = zip_store(e);
+    CHECK(z.compare(0, 4, std::string("PK\x03\x04", 4)) == 0);
+    auto back = unzip_store(z);
+    REQUIRE(back.size() == 3);
+    CHECK(back[0].name == "a.txt" && back[0].data == "hello");
+    CHECK(back[1].name == "logs/b.log" && back[1].data.size() == 1000);
+    CHECK(back[2].data.empty());
+    // the stored CRC is the CRC-32 of "hello" (3610a686)
+    CHECK(rd32le(z, 14) == 0x3610a686u);
+}
+
+TEST_CASE("diagnostics: report export (contents, privacy, no save data, no dumps)") {
+    auto root = fresh_dir("bisr_diag_export");
+    Paths p;
+    p.install = root / "install";
+    p.data = root / "data";
+    auto logs = p.logs();
+    const std::string home = path_utf8(root / "home");
+    write(logs / "game.log", "[save] save file: " + path_utf8(p.data / "saves/eur/bis.sav") + "\nuser tester\n");
+    write(logs / "save.log", "# BISR 0.3.2-preview - save.log\nEEPROM_WRITE_BEGIN address=0x0120\n");
+    write(logs / "diagnostic_summary.txt", "BISR DIAGNOSTIC SUMMARY\nFINAL STATUS\n");
+    write(logs / "crash_report.json", "{\"kind\": \"crash\", \"where\": \"" + home + "/x\"}");
+    write(logs / "save.prev.log", "previous session\n");
+    write(logs / "bisr-crash-20261206.dmp", "MDMP memory of the game");
+    write(logs / "snapshot.request", "1");
+    write(logs / "huge.log", std::string(5000, 'h'));
+    // a save file whose contents must not appear in the report
+    std::string save(8192, '\0');
+    save.replace(100, 18, "SECRET_SAVE_MARKER");
+    auto save_path = p.data / "saves/eur/bis.sav";
+    write(save_path, save);
+    write(root / "build/bisr_build.json", "{\"format\": 14, \"bisr\": \"0.3.2-preview\", \"profile\": \"eur\", "
+                                          "\"verification\": \"modules\", \"seconds\": 90}");
+    ReportInfo info;
+    info.os = "Windows 11 (build 26100)";
+    info.cpu_arch = "x64";
+    info.log_level = "detailed";
+    info.game = "Mario & Luigi: Bowser's Inside Story (EUR)";
+    info.save_file = save_path;
+    info.build_info = root / "build/bisr_build.json";
+    auto words = make_privacy_words(p, root / "home", "tester", {});
+    auto out = root / "out" / "BISR-diagnostic.zip";
+    auto r = export_diagnostic_report(p, info, out, words, 4096);
+    CHECK(r.ok);
+    REQUIRE(fs::exists(out));
+    auto entries = unzip_store(read(out));
+    std::map<std::string, std::string> by;
+    for (auto& e : entries) by[e.name] = e.data;
+    CHECK(by.count("report_info.txt") == 1);
+    CHECK(by.count("logs/game.log") == 1 && by.count("logs/save.log") == 1);
+    CHECK(by.count("logs/save.prev.log") == 1);
+    CHECK(by.count("logs/diagnostic_summary.txt") == 1 && by.count("logs/crash_report.json") == 1);
+    CHECK(by.count("logs/bisr-crash-20261206.dmp") == 0);   // memory dump: never
+    CHECK(by.count("logs/snapshot.request") == 0);
+    CHECK(by.count("logs/huge.log") == 0);                  // over the size limit
+    const auto& ri = by["report_info.txt"];
+    CHECK(ri.find("Version:       " + std::string(kVersion)) != std::string::npos);
+    CHECK(ri.find("Build format:  14") != std::string::npos);
+    CHECK(ri.find("Git commit:") != std::string::npos);
+    CHECK(ri.find("Log level:     detailed") != std::string::npos);
+    CHECK(ri.find("x64") != std::string::npos);
+    CHECK(ri.find("8192 bytes, CRC-32 ") != std::string::npos);
+    CHECK(ri.find("format 14, release eur") != std::string::npos);
+    CHECK(ri.find("left out: huge.log") != std::string::npos);
+    for (const auto& [name, data] : by) {
+        CHECK(data.find("SECRET_SAVE_MARKER") == std::string::npos);
+        CHECK(data.find(path_utf8(root)) == std::string::npos);   // no absolute path of this PC
+        CHECK(data.find("tester") == std::string::npos);
+        CHECK(data.find("MDMP") == std::string::npos);
+    }
+    CHECK(by["logs/game.log"].find("<DATA>/saves/eur/bis.sav") != std::string::npos ||
+          by["logs/game.log"].find("<DATA>\\saves") != std::string::npos);
+    CHECK(by["logs/crash_report.json"].find("<HOME>/x") != std::string::npos);
+    CHECK(report_includes_log("game.log") && report_includes_log("crash_report.json"));
+    CHECK(!report_includes_log("x.dmp") && !report_includes_log("../game.log") && !report_includes_log("bis.sav"));
+}
+
+TEST_CASE("diagnostics: snapshot request file is in the log folder") {
+    Paths p;
+    p.data = "/d";
+    CHECK(snapshot_request_file(p) == fs::path("/d") / "logs" / "snapshot.request");
+}

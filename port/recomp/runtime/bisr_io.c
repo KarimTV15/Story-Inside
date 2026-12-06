@@ -110,6 +110,15 @@ void bisr_remove(const char *path) {
     if (wp) _wremove(wp);
     free(wp);
 }
+
+/* BISR 0.3.2: log rotation (diag.c) */
+int bisr_rename_replace(const char *from, const char *to) {
+    wchar_t *wf = widen(from), *wt = widen(to);
+    int ok = wf && wt && MoveFileExW(wf, wt, MOVEFILE_REPLACE_EXISTING) != 0;
+    free(wf);
+    free(wt);
+    return ok;
+}
 #else
 #include <errno.h>
 #include <sys/stat.h>
@@ -127,11 +136,19 @@ static int replace_file(const char *from, const char *to) {
 }
 static int flush_to_disk(FILE *f) { return fsync(fileno(f)) == 0; }
 void bisr_remove(const char *path) { remove(path); }
+int bisr_rename_replace(const char *from, const char *to) { return rename(from, to) == 0; }   /* BISR 0.3.2 */
 void bisr_sleep_ms(unsigned ms) {
     struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
     nanosleep(&ts, NULL);
 }
 #endif
+
+/* BISR 0.3.2: each step of a save-file write, for the diagnostics (diag.c via arm7_hle.c) */
+static BisrIoObserver io_observer;
+void bisr_set_io_observer(BisrIoObserver fn) { io_observer = fn; }
+static void observe(const char *step, int ok, unsigned long long bytes) {
+    if (io_observer) io_observer(step, ok, bytes, ok ? NULL : last_error);
+}
 
 static char *tmp_name(const char *path) {
     size_t n = strlen(path);
@@ -146,14 +163,20 @@ int bisr_write_file_atomic(const char *path, const void *data, size_t size) {
     FILE *f = bisr_fopen(tmp, "wb");
     int ok = f != NULL;
     if (!f) set_errno_error("creating the temporary save file");
+    observe("create_temp", ok, 0);
     if (f) {
         ok = fwrite(data, 1, size, f) == size;
         if (!ok) set_errno_error("writing the temporary save file (disk full?)");
         ok = fflush(f) == 0 && ok;
-        if (ok && !flush_to_disk(f)) { set_errno_error("flushing the save file to disk"); ok = 0; }
-        if (fclose(f) != 0 && ok) { set_errno_error("closing the temporary save file"); ok = 0; }
+        observe("write", ok, size);
+        if (ok) {
+            int flushed = flush_to_disk(f);
+            if (!flushed) { set_errno_error("flushing the save file to disk"); ok = 0; }
+            observe("flush", flushed, size);
+        }
+        if (fclose(f) != 0 && ok) { set_errno_error("closing the temporary save file"); ok = 0; observe("close", 0, 0); }
     }
-    if (ok) ok = replace_file(tmp, path);
+    if (ok) { ok = replace_file(tmp, path); observe("atomic_replace", ok, size); }
     if (!ok) bisr_remove(tmp);   /* the old file stays as it was */
     free(tmp);
     return ok;
@@ -172,7 +195,7 @@ static FILE *complete_tmp(const char *path, size_t expect) {
     char *tmp = tmp_name(path);
     FILE *f = tmp ? bisr_fopen(tmp, "rb") : NULL;
     if (f && file_size(f) != (long)expect) { fclose(f); f = NULL; }
-    if (f) fprintf(stderr, "  [save] using the complete %s\n", tmp);
+    if (f) { fprintf(stderr, "  [save] using the complete %s\n", tmp); observe("recovered_tmp", 1, expect); }
     free(tmp);
     return f;
 }

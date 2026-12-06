@@ -1,4 +1,5 @@
 """BISR: unit tests for rom_check.py with synthetic data (no game data involved)."""
+import re
 import os
 import struct
 import sys
@@ -202,8 +203,22 @@ class BuildInfoTests(unittest.TestCase):
         self.assertEqual(info["rom_sha1"], "AB" * 20)
         self.assertEqual(info["profile"], "eur")
         self.assertEqual(info["extract"], "extract/eur")
-        self.assertEqual(info["format"], 13)
+        self.assertEqual(info["format"], 14)
         self.assertEqual(info["exe"], "build/pc/bis_pc.exe")
+
+    def test_runtime_version_matches_launcher(self):
+        # BISR 0.3.2: the runtime writes its version into every log header (diag.h)
+        root = Path(__file__).resolve().parents[3]
+        diag_h = (root / "port" / "recomp" / "runtime" / "diag.h").read_text(encoding="utf-8")
+        core_h = (root / "include" / "bisr" / "launcher" / "core.h").read_text(encoding="utf-8")
+        import setup_game
+        rv = re.search(r'#define BISR_RUNTIME_VERSION "([^"]+)"', diag_h).group(1)
+        rf = re.search(r'#define BISR_RUNTIME_BUILD_FORMAT "([^"]+)"', diag_h).group(1)
+        lv = re.search(r'kVersion = "([^"]+)"', core_h).group(1)
+        lf = re.search(r'kBuildFormat = (\d+);', core_h).group(1)
+        self.assertEqual(rv, lv)
+        self.assertEqual(int(rf), int(lf))
+        self.assertEqual(int(rf), setup_game.BUILD_FORMAT)
 
     def test_build_info_usa(self):
         import setup_game
