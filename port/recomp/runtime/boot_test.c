@@ -40,6 +40,7 @@
 #include "save_trace.h"   /* BISR 0.2.10 */
 #include "game_guards.h"  /* BISR 0.3.1 */
 #include "diag.h"         /* BISR 0.3.2: structured diagnostics */
+#include "scanline.h"     /* BISR 0.3.4: VCount/VBlank wait decision */
 void hostprof_start(void);
 void hostprof_stop(void);
 extern volatile int hostprof_active;
@@ -596,6 +597,9 @@ static void io_write(uint32_t a, uint32_t v, int size) {
  * sich mehrmals pro Bild auf solche Zeilen – kam er nur einmal pro Frame, brauchte jeder
  * Spielschritt drei Frames (Ruckeln). */
 static int vcount_line(void) { return io[5] | ((io[4] >> 7) & 1) << 8; }
+/* BISR 0.3.4: watchdog - a VCount interrupt was requested in this frame (see vblank) */
+static int vcount_irq_seen;
+static unsigned vcount_starved;
 #ifdef PLATFORM_SDL
 static int present_pending, present_mode_vblank;   /* BISR 0.2.9: see present_frame */
 static uint64_t present_count, present_at_line0;
@@ -610,7 +614,7 @@ static void line_event(void) {
 #endif
     if (cur_line == vcount_line()) {
         io[4] |= 4;
-        if (io[4] & 0x20) { HLE(ORIGINAL, "VCount-Interrupt in der eingestellten Bildzeile"); irq_pending_extra |= 4; }
+        if (io[4] & 0x20) { HLE(ORIGINAL, "VCount-Interrupt in der eingestellten Bildzeile"); irq_pending_extra |= 4; vcount_irq_seen = 1; }
     } else io[4] &= ~4;
 }
 static void line_reset_vblank(void) {   /* Frame-Beginn (VBlank) */
@@ -619,16 +623,15 @@ static void line_reset_vblank(void) {   /* Frame-Beginn (VBlank) */
     for (int l = (cur_line + 1) % 263;; l = (l + 1) % 263) { dma_line(l); if (l == 192) break; }
     cur_line = 192;
     next_line_at = mem_accesses + LINE_LEN;
-    if (vcount_line() == 192) { io[4] |= 4; if (io[4] & 0x20) irq_pending_extra |= 4; } else io[4] &= ~4;
+    if (vcount_line() == 192) { io[4] |= 4; if (io[4] & 0x20) { irq_pending_extra |= 4; vcount_irq_seen = 1; } } else io[4] &= ~4;
 }
 /* Prozessor wartet (OS_Halt/Leerlauf): kommt die VCount-Zeile vor dem nächsten VBlank,
  * vergeht die Zeit nur bis dorthin. Rückgabe 1, wenn ein VCount-Interrupt ansteht. */
 static int halt_to_vcount(void) {
-    if (!(io[4] & 0x20)) return 0;
+    /* BISR 0.3.4: on line 192 the next VBlank is a whole frame away, not 0 lines (scanline.h);
+     * before, the VCount interrupt never came while all threads waited (waitFrameSync hang) */
     int lyc = vcount_line();
-    if (lyc >= 263) return 0;
-    int d_lyc = (lyc - cur_line + 263) % 263, d_vb = (192 - cur_line + 263) % 263;
-    if (d_lyc == 0 || d_lyc >= d_vb) return 0;
+    if (!scan_vcount_before_vblank(cur_line, lyc, io[4] & 0x20)) return 0;
 #ifdef PLATFORM_SDL
     if (present_pending && cur_line >= 192 && lyc < 192) { present_at_line0++; present_frame(); }   /* BISR 0.2.9: passes line 0 */
 #endif
@@ -637,6 +640,7 @@ static int halt_to_vcount(void) {
     next_line_at = mem_accesses + LINE_LEN;
     io[4] |= 4;
     irq_pending_extra |= 4;
+    vcount_irq_seen = 1;
     HLE(SIMULIERT, "Warten bis zur VCount-Zeile (Zeit springt dorthin)");
     return 1;
 }
@@ -1377,6 +1381,15 @@ static void vblank(CPU *c) {
 #ifdef PLATFORM_SDL
     if (present_pending) present_frame();   /* BISR 0.2.9: the game waited for VBlank before line 0 */
 #endif
+    /* BISR 0.3.4: the VCount interrupt is enabled for a line inside the frame but has not come
+     * for 120 frames: the game's waitFrameSync would wait for good (the Save Album hang) */
+    if ((io[4] & 0x20) && vcount_line() < 263 && !vcount_irq_seen) {
+        if (++vcount_starved == 120)
+            diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_IRQ, DIAG_SEV_WARN, "VCOUNT_IRQ_STARVED",
+                       "line=%d frames=%u cur_line=%d ie=0x%06x function=%s", vcount_line(), vcount_starved, cur_line,
+                       io32(0x210), current_fn_name());
+    } else vcount_starved = 0;
+    vcount_irq_seen = 0;
     sched_trace(TR_TICK, (uint32_t)frames, 0);
     frames++;
     diag_vblank_tick();   /* BISR 0.3.2: frame time, display mode, hang watchdog */

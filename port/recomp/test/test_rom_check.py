@@ -203,7 +203,7 @@ class BuildInfoTests(unittest.TestCase):
         self.assertEqual(info["rom_sha1"], "AB" * 20)
         self.assertEqual(info["profile"], "eur")
         self.assertEqual(info["extract"], "extract/eur")
-        self.assertEqual(info["format"], 15)
+        self.assertEqual(info["format"], setup_game.BUILD_FORMAT)
         self.assertEqual(info["exe"], "build/pc/bis_pc.exe")
 
     def test_runtime_version_matches_launcher(self):

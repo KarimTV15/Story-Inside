@@ -106,7 +106,7 @@ def verify_modules(dsd, work, extract, rom_sha1, env, region="eur"):
     return "modules"
 
 
-BUILD_FORMAT = 15  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
+BUILD_FORMAT = 16  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffer, --vsync, --hide-fps;
 #                   4 = immersive 16:9 layouts, --overlay*, --backdrop, controller stylus options;
 #                   5 = --audio-interp, sound effects, crash-safe saves, UTF-8 paths (0.2.5)
 #                   6 = --devkit, corrected sound effects, master volume, F8 sound line (0.2.6)
@@ -119,6 +119,7 @@ BUILD_FORMAT = 15  # BISR: 2 = takes --rom <file>; 3 = --language, --audio-buffe
 #                  13 = recompiler CPU fixes (MRS/MSR flags, immediate carry, LDM writeback), battle texture guard (0.3.1)
 #                  14 = structured diagnostics: --log-level/--log-dir, battle and transfer-queue hooks (0.3.2)
 #                  15 = save trigger trace (game mode change, field exit, save screen), code trail (0.3.3)
+#                  16 = VCount interrupt while all threads wait (Save Album -> save screen froze) (0.3.4)
 
 
 def build_info(tag, rom_sha1, exe_sha256, verification, seconds, region="eur"):

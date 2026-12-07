@@ -151,6 +151,12 @@ add_executable(bis_test_save ${BISR_PORT_DIR}/test/test_save.c ${BISR_RT}/arm7_h
 bisr_port_c_options(bis_test_save)
 add_test(NAME port_save COMMAND bis_test_save ${CMAKE_CURRENT_BINARY_DIR})
 
+# ---- BISR 0.3.4: VCount/VBlank decision while all threads wait (Save Album -> save screen hang)
+add_executable(bis_test_scanline ${BISR_PORT_DIR}/test/test_scanline.c)
+bisr_port_c_options(bis_test_scanline)
+target_include_directories(bis_test_scanline PRIVATE ${BISR_RT})
+add_test(NAME port_scanline COMMAND bis_test_scanline)
+
 # ---- BISR 0.2.10: trace of the game's save calls + summary verdict, through the real card code
 add_executable(bis_test_save_trace ${BISR_PORT_DIR}/test/test_save_trace.c ${BISR_RT}/save_trace.c
                ${BISR_RT}/arm7_hle.c ${BISR_RT}/arm7_spi.c ${BISR_RT}/bisr_io.c ${BISR_RT}/diag.c)

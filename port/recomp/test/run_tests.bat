@@ -15,6 +15,11 @@ echo === Scheduler-Tests ===
 gcc -O2 -Wall -Wextra -I "%ROOT%\recomp\include" -I "%ROOT%\recomp\runtime" ^
     -o "%OUT%\test_sched.exe" "%~dp0test_sched.c" "%ROOT%\recomp\runtime\sched.c" || exit /b 1
 "%OUT%\test_sched.exe" || exit /b 1
+echo.
+echo === VCount/VBlank (BISR 0.3.4) ===
+gcc -O2 -Wall -Wextra -I "%ROOT%\recomp\runtime" ^
+    -o "%OUT%\test_scanline.exe" "%~dp0test_scanline.c" || exit /b 1
+"%OUT%\test_scanline.exe" || exit /b 1
 
 echo.
 echo === MI_CpuFillFast ===

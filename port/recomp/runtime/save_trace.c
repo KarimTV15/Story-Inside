@@ -176,15 +176,19 @@ void hle_save_commitSave(CPU *c) {
  * where the chain album -> save screen -> writeSavePrimary stops. No code is copied. */
 #define GM_MODE 0x28u
 #define GM_PREV 0x2au
-static unsigned mode_changes, field_exits, save_screens;
+static unsigned mode_changes, field_exits, save_screens, field_save_screens;
 static int last_req_mode = -1;
+static unsigned last_from = 0xffff;   /* BISR 0.3.4: mode the last change() left */
 
 static const char *mode_name(unsigned m) {
     switch (m) {
     case 0: return "field (Mario & Luigi)";
     case 1: return "field (Bowser)";
     case 2: return "battle";
-    case 9: case 10: return "save screen (overlay 129)";
+    /* BISR 0.3.4: the owner's 0.3.3 log shows mode 9 opened from the title screen (ov125) as
+     * the file select; it is not by itself the field's save screen */
+    case 9: return "file screen (overlay 129)";
+    case 10: return "save screen (overlay 129)";
     default: return "other";
     }
 }
@@ -194,6 +198,7 @@ void hle_flow_mode_change(CPU *c) {
     uint32_t from = self ? rd16(self + GM_MODE) : 0xffff;
     mode_changes++;
     last_req_mode = (int)to;
+    last_from = from;
     diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_GAME, DIAG_SEV_INFO, "GAME_MODE_CHANGE",
                "from=%u to=%u to_name=\"%s\" caller=0x%08x", from, to, mode_name(to), lr);
     LOG("  [flow] game mode %u -> %u (%s), called from %08x\n", from, to, mode_name(to), lr);
@@ -215,6 +220,7 @@ void hle_flow_field_exit_b(CPU *c) { field_exit(c, 1); }
 
 static void save_screen(CPU *c, unsigned mode) {
     save_screens++;
+    if (last_from <= 1) field_save_screens++;   /* BISR 0.3.4: opened from the field, not the title */
     diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_SAVE, DIAG_SEV_INFO, "SAVE_SCREEN_OPEN",
                "mode=%u constructor=0x%08x this=0x%08x", mode, mode == 9 ? 0x02070ff0u : 0x0206e3f0u, c->r[0]);
     LOG("  [save] game: save screen opened (game mode %u)\n", mode);
@@ -247,7 +253,8 @@ void save_trace_summary(void) {
     else
         fprintf(stderr, "  [save] file: none (--no-save)\n");
     fprintf(stderr, "  [save] game flow: %u game mode change(s) (last requested: %d), %u field exit(s), "
-                    "%u save screen(s) opened\n", mode_changes, last_req_mode, field_exits, save_screens);
+                    "%u save/file screen(s) opened (%u from the field)\n", mode_changes, last_req_mode, field_exits,
+            save_screens, field_save_screens);
     fprintf(stderr, "  [save] result: %s\n", save_trace_verdict());
 }
 
@@ -255,8 +262,9 @@ const char *save_trace_verdict(void) {
     Arm7SaveStats s;
     arm7_save_stats(&s);
     const char *v;
-    if (tc.write_calls == 0 && s.writes == 0 && tc.slot_writes == 0 && save_screens == 0)
-        v = "the game did not try to save in this session: its save screen never opened (no backupWrite call)";
+    if (tc.write_calls == 0 && s.writes == 0 && tc.slot_writes == 0 && field_save_screens == 0)
+        v = "the game did not try to save in this session: its save screen never opened from the field "
+            "(no backupWrite call)";
     else if (tc.write_calls == 0 && s.writes == 0 && tc.slot_writes == 0)
         v = "the save screen opened, but the game did not call its save function (no writeSavePrimary)";
     else if (tc.write_calls == 0 && s.writes == 0)

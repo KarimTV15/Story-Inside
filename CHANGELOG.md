@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### 0.3.4-preview "Save Album freeze" (build format 16; untested in game)
+
+Root cause of "the Save Album does not open the save screen": a timing bug in BISR's frame clock
+(docs/SAVE_ROOT_CAUSE.md, 0.3.4 section).
+- The field's exit fade waits for the VCount interrupt (`waitFrameSync` →
+  `OS_WaitIrq(V_COUNT)`).
+- When all threads waited on line 192, `halt_to_vcount` computed 0 lines to the next VBlank
+  instead of 263, so it never jumped to the VCount line. The game froze before the save screen
+  and never saved.
+- `scanline.h` (new, BISR): pure decision `scan_vcount_before_vblank`.
+- `boot_test.c` (BISR): `halt_to_vcount` uses it.
+- `boot_test.c` (BISR): new `VCOUNT_IRQ_STARVED` warning (120 frames without the enabled VCount
+  interrupt).
+- `save_trace.c` (BISR): game mode 9 is labelled "file screen" (the title uses it). The verdict
+  counts only save screens opened from the field.
+- Tests:
+  - `port_scanline` (new): all line pairs, plus a model of the game's frame sync; it hangs with
+    the old decision and completes with the new one;
+  - `port_whole_app`: the runtime delivers the VCount interrupt while waiting from line 192;
+  - `port_save_trace`: title file screen versus field save screen.
+
 ### 0.3.3-preview "save trigger trace" (build format 15; untested in game)
 
 The owner's 0.3.2 log shows 0 calls of the game's own save functions. The owner reports that the

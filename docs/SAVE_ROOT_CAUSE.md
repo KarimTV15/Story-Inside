@@ -1,4 +1,68 @@
-# Save system: root cause analysis (BISR 0.3.1, updated 0.3.3)
+# Save system: root cause analysis (BISR 0.3.1, updated 0.3.3 and 0.3.4)
+
+## 0.3.4: root cause found - the game froze waiting for the VCount interrupt
+
+_2026-12-07. Sources: the owner's 0.3.3 logs (EU, real ROM, 143 s session, DETAILED, snapshot
+with Ctrl+F10 about 14 s after jumping into a Save Album), mlbis-decomp (CC0)
+`arm9/src/main/frameSync.c`, `itcm/mainLoop.cpp`, `main/clVCountTask.cpp`,
+`ov003/clFieldBase.cpp` (symbol names and behaviour only, no code copied), BISR's relocation
+lists, BISR `port/recomp/runtime/boot_test.c`._
+
+**What the 0.3.3 log shows:**
+
+- **Mode 9 is not the field's save screen.** The only `SAVE_SCREEN_OPEN` (mode 9) came from the title screen (ov125, caller 0x0207d22c) 3.9 s into the session: that is the file select. The game then went to the field (mode 0). After that there were no game mode changes and no `FIELD_EXIT`.
+- The code trail shows the album's event at frame 17663 (about 126 s):
+  - the field script dispatcher `func_ov006_021142bc` ran the command `func_ov006_0211d164`;
+  - that command called `func_ov004_020cefb4`. Its relocations show what it does: it starts the fade on both screens (`clFieldBase::startFade` 0x0206ad4c, twice), disables the field's VCount and frame tasks (`clVCountTask::disable`, `clTask::disable`) and sets the field system's state to `func_ov004_020ce714` (pointer table `data_ov004_0210edc4`);
+  - the field system (`clFieldBaseSystem::run` 0x0206b3bc) then ran `func_ov004_020ce714`.
+- **No code after that ran for the first time**, through to the snapshot 850 frames later.
+- `func_ov004_020ce714` calls `clFieldBase::updateFade` (twice), then `waitFrameSync` (0x0201e9c8), then `sndEmitStop`/`sndEmitStopAll`, then `func_ov004_020cf998`. That is the field exit that calls `clGameMain::change` for the save screen.
+- No sound sequence was stopped or started after 125.3 s, so `sndEmitStopAll` was never reached. `FIELD_EXIT` never came either. VBlanks continued until the window was closed (18,716 frames).
+- So the game stopped inside `waitFrameSync`.
+
+**What `waitFrameSync` waits for (decomp, behaviour):**
+
+- It calls `OS_WaitIrq(TRUE, OS_IE_V_COUNT)`: it clears the V_COUNT check flag and sleeps until the VCount interrupt handler sets it again.
+- The handler (`vcountIntr`) runs the VCount tasks due at the current line. It reprograms the match line (DISPSTAT bits 7-15) to the next task's line, and sets the check flag only after it has gone through the whole list once per frame.
+- Normal field frames do not use `waitFrameSync`. Only boot, the soft reset fade, the field's exit fade (this case) and a few other transitions (ov004 0x020cf610, ov005 0x02111830) use it.
+
+**The BISR bug:**
+
+- BISR counts scan lines from the game's memory accesses. When every thread waits (the idle thread's `OS_Halt`, or `OS_SelectThread` with nothing ready), no accesses happen. `halt_to_vcount` then decides whether to jump ahead to the VCount line (if it comes before the next VBlank) or to the next VBlank.
+- The distance to the next VBlank was `(192 - line + 263) % 263`. Right after a VBlank the line is exactly 192, so the distance came out as **0**, not 263.
+- So no VCount line ever counted as "before the next VBlank". The runtime jumped to the next VBlank, landed on line 192 again, and the same thing repeated.
+- While the game only waited, the VCount interrupt never came again (unless its line was 192 itself).
+- Boot survived because its match line is 192 (`initVCountTaskMgmt` sets `GX_LCD_SIZE_Y`). In the field, the match line is a VCount task's line.
+- The main thread slept in `waitFrameSync` for good. The screen stayed as it was after the album's hit reaction ("the album reacts, no save prompt").
+- The save chip and file were never reached. This is why every earlier fix to the card, EEPROM and file path (0.2.9-0.3.1) changed nothing visible.
+
+**Fix (0.3.4):**
+
+- `runtime/scanline.h` (new) holds the decision as a pure function, `scan_vcount_before_vblank`. Standing on a line, the next pass of that same line is a whole frame (263 lines) away.
+- `boot_test.c` `halt_to_vcount` uses it.
+- Only the case "standing on line 192" changes: 262 of 69,169 (line, match line) combinations, checked exhaustively in `port_scanline`.
+- Side effect in normal play: in frames where the game had finished its work before the VBlank line advanced, the VCount tasks were skipped for that frame; they now run, as on hardware.
+- New `VCOUNT_IRQ_STARVED` warning (`hardware.log`): the VCount interrupt is enabled for a line inside the frame but has not come for 120 frames.
+- `save_trace.c`: mode 9 is now labelled "file screen". The verdict "save screen never opened" now counts only save screens opened from the field (the previous mode was 0 or 1).
+
+**Tests (synthetic, no ROM):**
+
+- `port_scanline`:
+  - the decision for all 263 × 263 line pairs;
+  - a model of the game's VCount task list and `waitFrameSync` (written for the test from the decomp's documented behaviour) with an idle-only clock. With the old decision, 0 of 60 frame syncs complete for task lines 0, 0/96/160/200 and 230. With the new one, 60 of 60 complete, each within one VBlank, and every task runs every frame.
+- `port_whole_app` (the whole runtime, ROM-free program):
+  - the VCount interrupt is set to line 100, then the program waits like the game's idle thread (CP15 wait for interrupt) from line 192;
+  - the wait must end on line 100 with IF bit 2 set, and the next one at the VBlank;
+  - with the old formula restored, this check fails ("line 192 (IF 001)").
+- `port_save_trace`: the title's file screen does not count as a save screen opened from the field.
+
+**Not shown yet (needs the ROM):**
+
+- whether the save screen now opens;
+- whether the game then calls `writeSavePrimary`;
+- whether the EEPROM writes reach `bis.sav` and survive a restart.
+
+That part of the chain (card commands, page writes, atomic file write, read-back verify) was unit-tested in 0.2.9-0.3.2 but has never been reached in game. If something fails there, the 0.3.2 save trace names the step.
 
 ## 0.3.3 update: the save chain stops before any save code
 

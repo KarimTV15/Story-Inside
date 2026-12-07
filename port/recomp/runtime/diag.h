@@ -19,8 +19,8 @@ extern "C" {
 #endif
 
 /* the runtime's version; kept equal to the launcher's kVersion/kBuildFormat (checked by test_rom_check.py) */
-#define BISR_RUNTIME_VERSION "0.3.3-preview"
-#define BISR_RUNTIME_BUILD_FORMAT "15"
+#define BISR_RUNTIME_VERSION "0.3.4-preview"
+#define BISR_RUNTIME_BUILD_FORMAT "16"
 
 typedef enum { DIAG_NORMAL = 0, DIAG_DETAILED = 1, DIAG_TRACE = 2 } DiagLevel;
 typedef enum { DIAG_SEV_TRACE, DIAG_SEV_DEBUG, DIAG_SEV_INFO, DIAG_SEV_WARN, DIAG_SEV_ERROR, DIAG_SEV_CRITICAL } DiagSev;

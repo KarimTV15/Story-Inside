@@ -386,6 +386,40 @@ void rc_main(CPU *c) {
         CHECK(!(rd32(0x040000d0u) & 0x80000000u));
     }
 
+    /* --- BISR 0.3.4: VCount interrupt while the program only waits. After a VBlank the line
+     * counter stands on 192; the runtime computed "0 lines to the next VBlank" there and
+     * never jumped to the programmed VCount line, so the VCount interrupt never came while
+     * all threads waited. The game's waitFrameSync (field exit fade after the Save Album)
+     * waits for exactly that interrupt and froze. Here: match line 100, VCount interrupt
+     * enabled in DISPSTAT and IE, then wait for an interrupt from line 192 the way the
+     * game's idle thread does (OS_Halt = CP15 c7,c0,4 "wait for interrupt"; BIOS Halt above
+     * always runs a whole frame): the first wait must end on line 100 with the VCount bit in
+     * IF, the one after that at the VBlank (line 192). */
+    {
+        frames(1);                                   /* stands on line 192 now */
+        CHECK(rd16(0x04000006u) == 192);
+        uint16_t keep_stat = rd16(0x04000004u);
+        uint32_t keep_ie = rd32(0x04000210u), keep_ime = rd32(0x04000208u);
+        wr16(0x04000004u, (uint16_t)((100u << 8) | 0x20));   /* VCount line 100, IRQ enable */
+        wr32(0x04000210u, 1u | 4u);                  /* IE: VBlank, VCount */
+        wr32(0x04000208u, 1);
+        wr32(0x04000214u, 0xffffffffu);              /* acknowledge everything in IF */
+        rc_mcr(cpu, 0, 7, 0, 4, 0);                  /* OS_Halt: wait for interrupt */
+        unsigned line1 = rd16(0x04000006u), if1 = rd32(0x04000214u);
+        wr32(0x04000214u, 0xffffffffu);
+        rc_mcr(cpu, 0, 7, 0, 4, 0);
+        unsigned line2 = rd16(0x04000006u), if2 = rd32(0x04000214u);
+        printf("harness: VCount wait: OS_Halt from line 192 -> line %u (IF %03x), then line %u (IF %03x); expected 100 (4), 192 (1)\n",
+               line1, if1 & 0x1ff, line2, if2 & 0x1ff);
+        CHECK(line1 == 100 && (if1 & 4));
+        CHECK(line2 == 192 && (if2 & 1));
+        wr16(0x04000004u, keep_stat);
+        wr32(0x04000210u, keep_ie);
+        wr32(0x04000208u, keep_ime);
+        wr32(0x04000214u, 0xffffffffu);
+        frames(1);
+    }
+
     /* --- a longer stretch: frame pacing must hold */
     start_tone();
     frames(300);

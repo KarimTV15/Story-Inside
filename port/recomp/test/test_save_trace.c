@@ -128,15 +128,27 @@ int main(int argc, char **argv) {
     CHECK(has(save_trace_verdict(), "did not try to save"));
     CHECK(has(save_trace_verdict(), "save screen never opened"));
 
-    puts("1b. BISR 0.3.3: the field asks for the save screen, the screen opens, but no save call");
+    puts("1a. BISR 0.3.4: the title opens the file screen (mode 9 from mode 4): not a field save");
     {
         uint32_t gm = CMD_BUF + 0x200;        /* a clGameMain: gameMode at +0x28 */
-        wr16(gm + 0x28, 0);
+        wr16(gm + 0x28, 4);
         CPU m; memset(&m, 0, sizeof m);
-        m.r[0] = gm; m.r[1] = 9; m.r[14] = 0x020cf98c;
+        m.r[0] = gm; m.r[1] = 9; m.r[14] = 0x0207d22c;
         hle_flow_mode_change(&m);
         CPU sc; memset(&sc, 0, sizeof sc);
         hle_flow_save_screen9(&sc);
+        CHECK(has(save_trace_verdict(), "save screen never opened from the field"));
+    }
+
+    puts("1b. BISR 0.3.3: the field asks for the save screen, the screen opens, but no save call");
+    {
+        uint32_t gm = CMD_BUF + 0x200;
+        wr16(gm + 0x28, 0);
+        CPU m; memset(&m, 0, sizeof m);
+        m.r[0] = gm; m.r[1] = 10; m.r[14] = 0x020cf98c;
+        hle_flow_mode_change(&m);
+        CPU sc; memset(&sc, 0, sizeof sc);
+        hle_flow_save_screen10(&sc);
         CHECK(has(save_trace_verdict(), "save screen opened, but the game did not call its save function"));
     }
 
