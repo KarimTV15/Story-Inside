@@ -575,7 +575,7 @@ TEST_CASE("diagnostics: report export (contents, privacy, no save data, no dumps
     CHECK(by.count("logs/huge.log") == 0);                  // over the size limit
     const auto& ri = by["report_info.txt"];
     CHECK(ri.find("Version:       " + std::string(kVersion)) != std::string::npos);
-    CHECK(ri.find("Build format:  14") != std::string::npos);
+    CHECK(ri.find("Build format:  " + std::to_string(kBuildFormat)) != std::string::npos);
     CHECK(ri.find("Git commit:") != std::string::npos);
     CHECK(ri.find("Log level:     detailed") != std::string::npos);
     CHECK(ri.find("x64") != std::string::npos);

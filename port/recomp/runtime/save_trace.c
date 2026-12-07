@@ -163,6 +163,67 @@ void hle_save_commitSave(CPU *c) {
         r == 0 ? "OK" : r == 1 ? "save slot not in use: nothing written" : r == 2 ? "FAILED" : "?");
 }
 
+/* ---------------------------------------------------------------- BISR 0.3.3: save trigger
+ *
+ * The owner's 0.3.2 log: hitting a Save Album in the field makes the album react, but the save
+ * screen never opens and the game never calls a save function. The save screen is its own game
+ * mode: clGameMain::change(mode) (0x020057ac) asks for it, clGameMain::run unloads the field
+ * overlays and loads 0, 127 and 129, and constructs the screen: mode 9 -> 0x02070ff0, mode 10 ->
+ * 0x0206e3f0 (mlbis-decomp arm9/src/main/clGameMain.cpp, CC0; the same addresses in BISR's EU and
+ * USA configurations). The field leaves through func_ov004_020cf8d0 or func_ov004_020cf998 (the
+ * only callers of change() in the field overlays, from BISR's relocation lists). These wrappers
+ * run the original code unchanged and record which of these steps happen, so the next log shows
+ * where the chain album -> save screen -> writeSavePrimary stops. No code is copied. */
+#define GM_MODE 0x28u
+#define GM_PREV 0x2au
+static unsigned mode_changes, field_exits, save_screens;
+static int last_req_mode = -1;
+
+static const char *mode_name(unsigned m) {
+    switch (m) {
+    case 0: return "field (Mario & Luigi)";
+    case 1: return "field (Bowser)";
+    case 2: return "battle";
+    case 9: case 10: return "save screen (overlay 129)";
+    default: return "other";
+    }
+}
+
+void hle_flow_mode_change(CPU *c) {
+    uint32_t self = c->r[0], to = c->r[1] & 0xffff, lr = c->r[14];
+    uint32_t from = self ? rd16(self + GM_MODE) : 0xffff;
+    mode_changes++;
+    last_req_mode = (int)to;
+    diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_GAME, DIAG_SEV_INFO, "GAME_MODE_CHANGE",
+               "from=%u to=%u to_name=\"%s\" caller=0x%08x", from, to, mode_name(to), lr);
+    LOG("  [flow] game mode %u -> %u (%s), called from %08x\n", from, to, mode_name(to), lr);
+    rc_orig_func_020057ac(c);
+}
+
+static void field_exit(CPU *c, int which) {
+    uint32_t lr = c->r[14];
+    field_exits++;
+    diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_GAME, DIAG_SEV_INFO, "FIELD_EXIT",
+               "function=0x%08x caller=0x%08x r0=0x%08x r1=0x%08x", which ? 0x020cf998u : 0x020cf8d0u, lr,
+               c->r[0], c->r[1]);
+    LOG("  [flow] field exit %s (from %08x, r0=%08x r1=%08x)\n", which ? "020cf998" : "020cf8d0", lr, c->r[0], c->r[1]);
+    if (which) rc_orig_func_ov004_020cf998(c);
+    else rc_orig_func_ov004_020cf8d0(c);
+}
+void hle_flow_field_exit_a(CPU *c) { field_exit(c, 0); }
+void hle_flow_field_exit_b(CPU *c) { field_exit(c, 1); }
+
+static void save_screen(CPU *c, unsigned mode) {
+    save_screens++;
+    diag_event(DIAG_NORMAL, DIAG_CPU_ARM9, DIAG_SUB_SAVE, DIAG_SEV_INFO, "SAVE_SCREEN_OPEN",
+               "mode=%u constructor=0x%08x this=0x%08x", mode, mode == 9 ? 0x02070ff0u : 0x0206e3f0u, c->r[0]);
+    LOG("  [save] game: save screen opened (game mode %u)\n", mode);
+    if (mode == 9) rc_orig_func_ov129_02070ff0(c);
+    else rc_orig_func_ov129_0206e3f0(c);
+}
+void hle_flow_save_screen9(CPU *c) { save_screen(c, 9); }
+void hle_flow_save_screen10(CPU *c) { save_screen(c, 10); }
+
 const SaveTraceCounts *save_trace_counts(void) { return &tc; }
 
 /* At exit (and in a crash report): what the game did with its save, what reached the card,
@@ -185,6 +246,8 @@ void save_trace_summary(void) {
                 (unsigned long)s.crc, (unsigned long)s.last_file_crc);
     else
         fprintf(stderr, "  [save] file: none (--no-save)\n");
+    fprintf(stderr, "  [save] game flow: %u game mode change(s) (last requested: %d), %u field exit(s), "
+                    "%u save screen(s) opened\n", mode_changes, last_req_mode, field_exits, save_screens);
     fprintf(stderr, "  [save] result: %s\n", save_trace_verdict());
 }
 
@@ -192,7 +255,11 @@ const char *save_trace_verdict(void) {
     Arm7SaveStats s;
     arm7_save_stats(&s);
     const char *v;
-    if (tc.write_calls == 0 && s.writes == 0)
+    if (tc.write_calls == 0 && s.writes == 0 && tc.slot_writes == 0 && save_screens == 0)
+        v = "the game did not try to save in this session: its save screen never opened (no backupWrite call)";
+    else if (tc.write_calls == 0 && s.writes == 0 && tc.slot_writes == 0)
+        v = "the save screen opened, but the game did not call its save function (no writeSavePrimary)";
+    else if (tc.write_calls == 0 && s.writes == 0)
         v = "the game did not try to save in this session (no backupWrite call)";
     else if (tc.write_started > 0 && s.writes == 0)
         v = "the game started a save, but no write command reached the ARM7: please send this log";

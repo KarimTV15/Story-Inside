@@ -1,4 +1,53 @@
-# Save system: root cause analysis (BISR 0.3.1)
+# Save system: root cause analysis (BISR 0.3.1, updated 0.3.3)
+
+## 0.3.3 update: the save chain stops before any save code
+
+_2026-12-07. Sources: the owner's 0.3.2 logs (EU, real ROM, 163 s session, window closed),
+the owner's description of what happens on screen, mlbis-decomp (CC0)
+`arm9/src/main/clGameMain.cpp`, `backup.c`, `savedata.c`, `ov000/saveIO.c`, and BISR's
+relocation lists `port/config/eur/arm9/**/relocs.txt`._
+
+**What the log proves:**
+
+- `backupInit` ran: the 64-kbit EEPROM was identified (type 0x0d01, 8192 bytes, page 32, caps 0x637f).
+- `backupRead` was called twice, which is 34 card READ requests. The ARM9 card library reads 256 bytes per request: the whole 8 KiB plus the 1-byte identify read.
+- **`writeSavePrimary`, `writeSaveBackup`, `commitSave` and `backupWrite` were called 0 times.** Every write the game makes goes through `backupWrite` (`backup.c`; `backup.write` is only called there). So no write request could reach the ARM7, the EEPROM emulation or the file.
+- `getBackupStatus` never returned BUSY (no `backup status` line).
+
+**What the owner saw:**
+
+- Mario & Luigi, overworld.
+- Jumping into a Save Album makes the album react, but **no save prompt or save screen appears**.
+- Item and coin blocks work.
+
+**Where the game's save flow goes:**
+
+- The save screen is its own game mode.
+- `clGameMain::change(9 or 10)` (0x020057ac) requests it.
+- `clGameMain::run` then unloads the field overlays, loads overlays 0, 127 and 129, and constructs the screen (mode 9: 0x02070ff0; mode 10: 0x0206e3f0).
+- Only overlay 129 calls `writeSavePrimary`/`writeSaveBackup` for the album save (0x0206fa6c, 0x020732c8, 0x020737a8).
+- In the field overlays, only `func_ov004_020cf8d0` and `func_ov004_020cf998` call `change()`.
+
+**Conclusion:**
+
+- The failure is between the album's hit reaction in the field and the request for the save-screen mode.
+- **The EEPROM/card emulation, the timing of the card reply and the file writer are not involved**: they were never reached. This is why the 0.3.1 reply-timing fix changed nothing visible.
+- The field code that runs the album's event is not decompiled, and BISR has no ROM in its development environment. So the exact failing step cannot be named from this log.
+
+**Checked and ruled out without the ROM:**
+
+- Differential CPU fuzzing of the recompiler against Unicorn's ARM926 model: 18,000 further random instructions (data processing, multiply, load/store, LDM/STM, SWP, MRS/MSR; seeds 11-13), with 0 differences.
+- 4,000 instructions of CLZ and load/store with a shifted register offset: the only differences were unaligned word accesses. There BISR follows the ARMv5 rule (rotate on LDR, aligned STR) and Unicorn does not, so these are not BISR bugs.
+- The text-speed option only changes the reveal timing of text that is already in a window. It never opens, closes or answers a prompt (`text_speed.c`).
+
+**0.3.3 trace build:**
+
+- It records the remaining unknown step: every game mode change (`GAME_MODE_CHANGE`), both field exits (`FIELD_EXIT`) and both save-screen constructors (`SAVE_SCREEN_OPEN`).
+- It also writes a *code trail*: the newest 250 functions the game ran for the first time, with time, frame and caller. It goes to the end of `game.log` and into `diagnostic_snapshot.log` (Ctrl+F10).
+- Hitting the album runs code that never ran before, so the trail shows which part of the album's event ran and where it stopped.
+- Run time cost: one hash lookup per function call.
+
+
 
 _2026-12-06. Sources: mlbis-decomp (CC0) `arm9/src/main/backup.c`, `savedata.c`,
 `ov000/saveIO.c`; its NitroSDK submodule (read only) `libraries/card/src/card_common.c`,

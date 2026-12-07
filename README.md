@@ -20,12 +20,13 @@ hardware. No ROMs or copyrighted game assets are included.
 **Start:** extract the zip → double-click **BISR.exe** → **SELECT ROM** → **BUILD GAME**
 (a few minutes, once) → **PLAY**.
 
-> **Pre-release 0.3.2-preview.** Not playable from start to finish. The game boots and the
+> **Pre-release 0.3.3-preview.** Not playable from start to finish. The game boots and the
 > field can be played (short tests by the owner, Europe and USA). **Saving and battles are not
 > confirmed to work**: 0.3.1 fixes the probable cause of the save failure and two hardware
-> differences behind the battle crash, but these fixes have not been played yet. 0.3.2 adds
-> detailed diagnostic logs and a shareable diagnostic report
-> ([docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md)) to find out what still fails. Features
+> differences behind the battle crash, but these fixes have not been played yet. **Saving is
+> known not to work**: a Save Album does not open the save screen (0.3.3 traces this step,
+> [docs/SAVE_ROOT_CAUSE.md](docs/SAVE_ROOT_CAUSE.md)). Diagnostic report:
+> [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md). Features
 > marked "untested in game" were checked with synthetic tests only. Back up your save.
 > Existing builds are rebuilt once (BISR.exe asks).
 >

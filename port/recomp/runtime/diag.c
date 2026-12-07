@@ -340,6 +340,8 @@ int diag_init(const DiagConfig *c) {
 
 void diag_set_thread_provider(int (*fn)(void)) { thread_fn = fn; }
 void diag_set_state_provider(void (*fn)(char *, unsigned)) { state_fn = fn; }
+static void (*snapshot_extra)(FILE *);   /* BISR 0.3.3 */
+void diag_set_snapshot_extra(void (*fn)(FILE *)) { snapshot_extra = fn; }
 void diag_set_cpu_provider(void (*fn)(char *, unsigned)) { cpu_fn = fn; }
 void diag_note_suppressed(void) { suppressed++; }
 
@@ -911,6 +913,7 @@ int diag_snapshot(const char *why) {
         build_summary(&b);
         diag_privacy_filter(text, sizeof text);
         fputs(text, f);
+        if (snapshot_extra) { fprintf(f, "\n"); snapshot_extra(f); }   /* BISR 0.3.3: code trail */
         fclose(f);
     }
     for (int i = 0; i < DIAG_FILE_COUNT; i++) if (files[i].f) fflush(files[i].f);

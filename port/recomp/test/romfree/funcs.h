@@ -31,6 +31,12 @@ void rc_orig_func_0201fc98(CPU *c);
 void rc_orig_func_0201f708(CPU *c);
 void rc_orig_func_0201fb68(CPU *c);
 void rc_orig_func_ov008_02063b00(CPU *c);
+/* BISR 0.3.3: save_trace.c (way to the save screen) */
+void rc_orig_func_020057ac(CPU *c);
+void rc_orig_func_ov004_020cf8d0(CPU *c);
+void rc_orig_func_ov004_020cf998(CPU *c);
+void rc_orig_func_ov129_02070ff0(CPU *c);
+void rc_orig_func_ov129_0206e3f0(CPU *c);
 void rc_orig_func_ov008_02063d58(CPU *c);
 void rc_orig_func_ov008_020640a0(CPU *c);
 void rc_orig_func_ov008_02064198(CPU *c);

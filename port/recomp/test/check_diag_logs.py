@@ -25,7 +25,7 @@ def main():
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        if not lines or not lines[0].startswith("# BISR 0.3.2"):
+        if not lines or not lines[0].startswith("# BISR 0.3."):
             errors.append(f"{name}: no version header")
         if f"# ==== end of {name}:" not in text:
             errors.append(f"{name}: no footer (shutdown did not flush it)")

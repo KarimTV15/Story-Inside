@@ -66,6 +66,12 @@ void rc_orig_func_02017a88(CPU *c) { c->r[0] = !lock_fails; }
 void rc_orig_func_02017b0c(CPU *c) { c->r[0] = 1; }
 void rc_orig_func_02017b50(CPU *c) { c->r[0] = 0; }
 void rc_orig_func_02017bec(CPU *c) { c->r[0] = 0; }
+/* BISR 0.3.3: the way to the save screen */
+void rc_orig_func_020057ac(CPU *c) { (void)c; }
+void rc_orig_func_ov004_020cf8d0(CPU *c) { (void)c; }
+void rc_orig_func_ov004_020cf998(CPU *c) { (void)c; }
+void rc_orig_func_ov129_02070ff0(CPU *c) { (void)c; }
+void rc_orig_func_ov129_0206e3f0(CPU *c) { (void)c; }
 
 /* backupWrite(dst, src, len, addChecksum): lockBackup, then the card task sends the data in
  * 256-byte pieces (PROGRAM + VERIFY each), then calls writeDone */
@@ -120,6 +126,19 @@ int main(int argc, char **argv) {
 
     puts("1. no save call");
     CHECK(has(save_trace_verdict(), "did not try to save"));
+    CHECK(has(save_trace_verdict(), "save screen never opened"));
+
+    puts("1b. BISR 0.3.3: the field asks for the save screen, the screen opens, but no save call");
+    {
+        uint32_t gm = CMD_BUF + 0x200;        /* a clGameMain: gameMode at +0x28 */
+        wr16(gm + 0x28, 0);
+        CPU m; memset(&m, 0, sizeof m);
+        m.r[0] = gm; m.r[1] = 9; m.r[14] = 0x020cf98c;
+        hle_flow_mode_change(&m);
+        CPU sc; memset(&sc, 0, sizeof sc);
+        hle_flow_save_screen9(&sc);
+        CHECK(has(save_trace_verdict(), "save screen opened, but the game did not call its save function"));
+    }
 
     puts("2. backupWrite refused (no lock ID)");
     lock_fails = 1;

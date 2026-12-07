@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### 0.3.3-preview "save trigger trace" (build format 15; untested in game)
+
+The owner's 0.3.2 log shows 0 calls of the game's own save functions. The owner reports that the
+Save Album reacts but no save screen opens. The failure is therefore before any save code;
+docs/SAVE_ROOT_CAUSE.md. **No fix yet**: this build records the missing step.
+- `save_trace.c`, `hle.txt` (BISR): wrappers (original code unchanged) for `clGameMain::change`
+  (0x020057ac), the two field exits that call it (`func_ov004_020cf8d0`, `func_ov004_020cf998`)
+  and the save screen constructors (`func_ov129_02070ff0` mode 9, `func_ov129_0206e3f0` mode
+  10): `GAME_MODE_CHANGE`, `FIELD_EXIT`, `SAVE_SCREEN_OPEN`; save summary line "game flow";
+  the verdict now says whether the save screen opened.
+- `boot_test.c` (BISR): code trail: every function run for the first time (address + first
+  code word, so overlays count separately), the newest 250 at the end of `game.log`, 400 in
+  `diagnostic_snapshot.log`.
+- `diag.c` (BISR): `diag_set_snapshot_extra`.
+- Checked without the ROM: 22,000 more fuzzed instructions against Unicorn's ARM926 model, 0
+  translation differences (unaligned word accesses differ only where Unicorn ignores the ARMv5
+  rotate/align rule).
+- Tests: `port_save_trace` (verdict when the save screen opens without a save call).
+
 ### 0.3.2-preview "diagnostics and deep logging" (build format 14; untested in game)
 
 Observability only: no change to save or battle behaviour. docs/DIAGNOSTICS.md.

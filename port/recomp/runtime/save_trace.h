@@ -26,3 +26,9 @@ void hle_save_getStatus(struct CPU *c);
 void hle_save_writePrimary(struct CPU *c);
 void hle_save_writeBackup(struct CPU *c);
 void hle_save_commitSave(struct CPU *c);
+/* BISR 0.3.3: the way to the save screen (game mode change, field exit, save screen constructors) */
+void hle_flow_mode_change(struct CPU *c);
+void hle_flow_field_exit_a(struct CPU *c);
+void hle_flow_field_exit_b(struct CPU *c);
+void hle_flow_save_screen9(struct CPU *c);
+void hle_flow_save_screen10(struct CPU *c);

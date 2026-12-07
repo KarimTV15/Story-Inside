@@ -875,7 +875,48 @@ static void prof_sample(void) {
 }
 static void prof_reset(void) { memset(psamp, 0, sizeof psamp); memset(psamp_rd, 0, sizeof psamp_rd); psamp_total = 0; }
 
+/* BISR 0.3.3: code trail. Every function the game runs for the first time (keyed by address and
+ * its first code word, so overlays at the same address count separately), with time, frame and
+ * caller. Hitting a Save Album runs code that ran never before; the newest entries at exit or in
+ * a snapshot (Ctrl+F10) show which part of that code ran and where it stopped. */
+static uint64_t frames;   /* defined below (tentative definition) */
+static FnInfo *fn_containing(uint32_t addr);
+#define TRAIL_HASH 65536u
+#define TRAIL_RING 400u
+static uint64_t trail_key[TRAIL_HASH];
+static struct { uint32_t addr, lr; uint64_t frame, us; } trail[TRAIL_RING];
+static unsigned trail_n;
+static uint64_t trail_total;
+static void trail_note(CPU *c, uint32_t addr) {
+    const uint8_t *p = ptr(addr & ~1u);
+    uint32_t w = p ? (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24 : 0;
+    uint64_t key = ((uint64_t)w << 32 | addr) | 1u;   /* never 0 */
+    uint32_t h = (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 48);
+    for (unsigned k = 0; k < TRAIL_HASH; k++, h = (h + 1) & (TRAIL_HASH - 1)) {
+        if (trail_key[h] == key) return;
+        if (!trail_key[h]) { trail_key[h] = key; break; }
+    }
+    unsigned i = trail_n++ % TRAIL_RING;
+    trail[i].addr = addr; trail[i].lr = c->r[14]; trail[i].frame = frames; trail[i].us = diag_now_us();
+    trail_total++;
+}
+static void trail_print(FILE *f, unsigned max) {
+    unsigned n = trail_n < TRAIL_RING ? trail_n : TRAIL_RING;
+    if (n > max) n = max;
+    fprintf(f, "  [trail] %llu different functions ran; the newest %u first runs (time s, frame, function, caller):\n",
+            (unsigned long long)trail_total, n);
+    for (unsigned k = n; k >= 1; k--) {
+        unsigned i = (trail_n - k) % TRAIL_RING;
+        FnInfo *in = fn_containing(trail[i].lr);
+        fprintf(f, "  [trail] %9.3f %7llu %08x %-28s from %08x (%s)\n", (double)trail[i].us / 1e6,
+                (unsigned long long)trail[i].frame, trail[i].addr, fn_name(trail[i].addr), trail[i].lr,
+                in ? in->name : "?");
+    }
+}
+static void trail_snapshot(FILE *f) { trail_print(f, TRAIL_RING); }
+
 void rc_enter(CPU *c, uint32_t addr) {
+    trail_note(c, addr);
     /* Antwort des ARM7 oder Geräte-Interrupt liegt bereit: am sicheren Punkt ausliefern */
     if (!in_irq && (!arm7_recv_empty() || (irq_pending_extra & io32(0x210))) && (io[0x208] & 1) && !(c->cpsr_ctrl & 0x80)) {
         if (deliver_pending(c)) resched_if_pending(c);
@@ -1892,6 +1933,7 @@ static void diag_start(const char *dir, const char *rom_path) {
     diag_set_thread_provider(diag_thread_id);
     diag_set_cpu_provider(diag_cpu_state);
     diag_set_state_provider(diag_game_state);
+    diag_set_snapshot_extra(trail_snapshot);   /* BISR 0.3.3: code trail in diagnostic_snapshot.log */
     diag_init(&cfg);
     diag_start_watchdog(getenv("BIS_HANG_SECONDS") ? (unsigned)atoi(getenv("BIS_HANG_SECONDS")) : 15u);
     fprintf(stderr, "  [diag] log level %s, logs in %s\n", diag_level_name(level), cfg.log_dir ? "the log folder" : "memory only");
@@ -2051,6 +2093,7 @@ int main(int argc, char **argv) {
      * exit code is 5 so BISR.exe can say so (the game's own "saved" message is not enough). */
     int save_ok = arm7_flush_save_final();
     save_trace_summary();   /* BISR 0.2.10: game save calls, card commands, file, verdict */
+    trail_print(stderr, 250);   /* BISR 0.3.3: the newest code the game ran for the first time */
     {   /* BISR 0.3.2: final state for the diagnostic summary */
         arm7_diag_final();
         for (int ch = 0; ch < 4; ch++) {   /* enabled one-shot transfers that never ran */
